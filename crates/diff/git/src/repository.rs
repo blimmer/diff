@@ -70,6 +70,19 @@ struct CapturedSources {
     worktree_ids: HashMap<RepoPath, Fingerprint>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewBase {
+    pub commit: CommitId,
+    pub branch: Option<String>,
+}
+
+impl ReviewBase {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.branch.as_deref().unwrap_or_else(|| self.commit.short())
+    }
+}
+
 /// A discovered Git worktree and its native operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRepository {
@@ -126,8 +139,7 @@ impl GitRepository {
     }
 
     pub async fn snapshot(&self, target: impl Into<ReviewTarget>) -> Result<DiffDocument, GitError> {
-        let document = self.load_snapshot_input(&target.into()).await?.document;
-        self.with_commits(document).await
+        Ok(self.load_snapshot_input(&target.into()).await?.document)
     }
 
     pub async fn snapshot_with_sources(&self, target: impl Into<ReviewTarget>) -> Result<DiffDocument, GitError> {
@@ -177,17 +189,29 @@ impl GitRepository {
                     .zip(captured.sides)
                     .map(|(file, [old, new])| file.with_sources(old, new))
                     .collect();
-                return self.with_commits(document).await;
+                return Ok(document);
             }
         }
         Err(GitError::UnstableSnapshot)
     }
 
-    pub async fn commit_stack(&self) -> Result<Option<CommitStack>, GitError> {
-        let Some(base_ref) = self.base_ref().await? else {
-            return Ok(None);
-        };
-        let range = format!("{base_ref}..HEAD");
+    pub async fn review_base(&self, previous: Option<ReviewBase>) -> Result<Option<ReviewBase>, GitError> {
+        let default_branch = self.default_branch().await?;
+        let anchors = previous
+            .map(|base| (base.commit.to_string(), base.branch))
+            .into_iter()
+            .chain(default_branch.map(|(reference, name)| (reference.to_owned(), Some(name))))
+            .chain([("HEAD".to_owned(), None)]);
+        for (anchor, branch) in anchors {
+            if let Some(commit) = self.merge_base(&anchor, "HEAD").await? {
+                return Ok(Some(ReviewBase { commit, branch }));
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn commit_stack(&self, base: &ReviewBase) -> Result<Option<CommitStack>, GitError> {
+        let range = format!("{}..HEAD", base.commit);
         let log = command::run(
             &self.root,
             "list branch commits",
@@ -204,25 +228,30 @@ impl GitRepository {
         )
         .await;
         match log {
-            Ok(log) => Ok(Some(CommitStack { base_ref, commits: parse_commit_log(&log.stdout)? })),
+            Ok(log) => {
+                Ok(Some(CommitStack { base_ref: base.label().to_owned(), commits: parse_commit_log(&log.stdout)? }))
+            }
             Err(GitError::CommandFailed { .. }) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    async fn base_ref(&self) -> Result<Option<String>, GitError> {
+    async fn default_branch(&self) -> Result<Option<(&'static str, String)>, GitError> {
         let format = "--format=%(refname)%09%(if)%(symref)%(then)%(symref:short)%(else)%(refname:short)%(end)";
         let output =
             command::run(&self.root, "resolve base branch", ["for-each-ref", format].into_iter().chain(BASE_REFS))
                 .await?;
         let output = String::from_utf8_lossy(&output.stdout);
         let found = output.lines().filter_map(|line| line.split_once('\t')).collect::<HashMap<_, _>>();
-        Ok(BASE_REFS.iter().find_map(|candidate| found.get(candidate)).map(|name| (*name).to_owned()))
+        Ok(BASE_REFS.iter().find_map(|candidate| found.get(candidate).map(|name| (*candidate, (*name).to_owned()))))
     }
 
-    async fn with_commits(&self, mut document: DiffDocument) -> Result<DiffDocument, GitError> {
-        document.commits = self.commit_stack().await?.map(Arc::new);
-        Ok(document)
+    async fn merge_base(&self, left: &str, right: &str) -> Result<Option<CommitId>, GitError> {
+        match command::run(&self.root, "resolve merge base", ["merge-base", left, right]).await {
+            Ok(output) => Ok(Some(parse_commit_id(&output.stdout)?)),
+            Err(GitError::CommandFailed { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn sources(&self, target: &ReviewTarget) -> Result<[Source; 2], GitError> {
@@ -775,6 +804,10 @@ fn parse_commit_log(output: &[u8]) -> Result<Vec<CommitSummary>, GitError> {
             Ok(CommitSummary { id: CommitId::new(id)?, subject, body, stat: Some(stat), committed_at })
         })
         .collect()
+}
+
+fn parse_commit_id(stdout: &[u8]) -> Result<CommitId, GitError> {
+    Ok(CommitId::new(String::from_utf8_lossy(stdout).trim())?)
 }
 
 fn parse_numstat(line: &str) -> Option<(usize, usize)> {

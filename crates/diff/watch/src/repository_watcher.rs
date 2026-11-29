@@ -3,8 +3,8 @@ use crate::{
     file_watcher::{FileWatcher, NotifyFileWatcher, worktree_walk},
     filter::should_refresh,
 };
-use clankerdiff_core::{DiffDocument, RepoPath, ReviewTarget};
-use clankerdiff_git::{GitError, GitRepository};
+use clankerdiff_core::{CommitStack, DiffDocument, RepoPath, ReviewTarget};
+use clankerdiff_git::{GitError, GitRepository, ReviewBase};
 use ignore::WalkBuilder;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -61,6 +61,14 @@ impl RepositoryState {
 
     fn new((snapshot, files): Loaded) -> Self {
         Self { snapshot: Arc::new(snapshot), files: files.into(), error: None }
+    }
+
+    fn replace_commits(&mut self, commits: Option<&Arc<CommitStack>>) -> bool {
+        if self.snapshot.commits.as_ref() == commits {
+            return false;
+        }
+        Arc::make_mut(&mut self.snapshot).commits = commits.cloned();
+        true
     }
 
     /// Folds one load result in; returns whether anything observable changed.
@@ -140,11 +148,13 @@ impl RepositoryWatcher {
     ) -> Result<Self, WatchError> {
         let target = target.into();
         let watcher = Self::create_file_watcher(&repository, options.debounce).await?;
-        let loaded = load(&repository, &target, true).await?;
+        let base = repository.review_base(None).await?;
+        let commits = commit_stack(&repository, base.as_ref()).await?;
+        let loaded = load(&repository, &target, commits, true).await?;
         let (request_tx, request_rx) = mpsc::channel(64);
         let (state_tx, state_rx) = watch::channel(RepositoryState::new(loaded));
         let actor =
-            RepositoryActor { repository, watcher, target, request_rx, state_tx, subscriptions: HashMap::new() };
+            RepositoryActor { repository, watcher, target, base, request_rx, state_tx, subscriptions: HashMap::new() };
         Ok(Self { request_tx, state_rx, task: tokio::spawn(actor.run()) })
     }
 
@@ -200,6 +210,7 @@ struct RepositoryActor {
     repository: GitRepository,
     watcher: NotifyFileWatcher,
     target: ReviewTarget,
+    base: Option<ReviewBase>,
     request_rx: mpsc::Receiver<RepositoryRequest>,
     state_tx: watch::Sender<RepositoryState>,
     subscriptions: HashMap<ReviewTarget, watch::Sender<RepositoryState>>,
@@ -242,7 +253,8 @@ impl RepositoryActor {
         if let Some(state) = self.subscriptions.get(&target) {
             return Ok(state.subscribe());
         }
-        let loaded = load(&self.repository, &target, true).await.map_err(Arc::new)?;
+        let commits = self.commits().await?;
+        let loaded = load(&self.repository, &target, commits, true).await.map_err(Arc::new)?;
         let (state, receiver) = watch::channel(RepositoryState::new(loaded));
         self.subscriptions.insert(target, state);
         Ok(receiver)
@@ -250,6 +262,7 @@ impl RepositoryActor {
 
     async fn refresh_active(&mut self) {
         self.subscriptions.retain(|_, state| state.receiver_count() > 0);
+        let commits = self.commits().await;
         let targets = self
             .subscriptions
             .keys()
@@ -259,12 +272,46 @@ impl RepositoryActor {
             .cloned()
             .collect::<Vec<_>>();
         for target in targets {
-            let _ = self.refresh_target(&target, false).await;
+            let _ = self.reload(&target, &commits, false).await;
         }
     }
 
     async fn refresh_target(&mut self, target: &ReviewTarget, retry: bool) -> Result<(), Arc<GitError>> {
-        let result = load(&self.repository, target, retry).await.map_err(Arc::new);
+        let commits = self.commits().await;
+        self.reload(target, &commits, retry).await
+    }
+
+    async fn commits(&mut self) -> Commits {
+        let result = async {
+            let base = self.repository.review_base(self.base.clone()).await?;
+            let commits = commit_stack(&self.repository, base.as_ref()).await?;
+            self.base = base;
+            Ok(commits)
+        }
+        .await
+        .map_err(Arc::new);
+        if let Ok(commits) = &result {
+            self.publish_commits(commits.as_ref());
+        }
+        result
+    }
+
+    fn publish_commits(&self, commits: Option<&Arc<CommitStack>>) {
+        let pages = self
+            .subscriptions
+            .iter()
+            .chain([(&self.target, &self.state_tx)])
+            .filter(|(target, _)| target.commit().is_some());
+        for (_, state) in pages {
+            state.send_if_modified(|current| current.replace_commits(commits));
+        }
+    }
+
+    async fn reload(&self, target: &ReviewTarget, commits: &Commits, retry: bool) -> Result<(), Arc<GitError>> {
+        let result = match commits {
+            Ok(commits) => load(&self.repository, target, commits.clone(), retry).await.map_err(Arc::new),
+            Err(error) => Err(Arc::clone(error)),
+        };
         let outcome = result.as_ref().map(|_| ()).map_err(Arc::clone);
         if *target == self.target {
             self.state_tx.send_if_modified(|state| state.apply(clone_result(&result)));
@@ -277,8 +324,24 @@ impl RepositoryActor {
 }
 
 type Loaded = (DiffDocument, Vec<RepoPath>);
+type Commits = Result<Option<Arc<CommitStack>>, Arc<GitError>>;
 
-async fn load(repository: &GitRepository, target: &ReviewTarget, retry: bool) -> Result<Loaded, GitError> {
+async fn commit_stack(
+    repository: &GitRepository,
+    base: Option<&ReviewBase>,
+) -> Result<Option<Arc<CommitStack>>, GitError> {
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    Ok(repository.commit_stack(base).await?.map(Arc::new))
+}
+
+async fn load(
+    repository: &GitRepository,
+    target: &ReviewTarget,
+    commits: Option<Arc<CommitStack>>,
+    retry: bool,
+) -> Result<Loaded, GitError> {
     let snapshot = async {
         if retry {
             return repository.snapshot_with_sources(target.clone()).await;
@@ -289,7 +352,7 @@ async fn load(repository: &GitRepository, target: &ReviewTarget, retry: bool) ->
         }
     };
     let (snapshot, files) = tokio::join!(snapshot, repository.worktree_files());
-    Ok((snapshot?, files?))
+    Ok((DiffDocument { commits, ..snapshot? }, files?))
 }
 
 fn clone_result(result: &Result<Loaded, Arc<GitError>>) -> Result<Loaded, Arc<GitError>> {

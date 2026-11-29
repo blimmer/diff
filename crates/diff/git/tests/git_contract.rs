@@ -1,11 +1,11 @@
 //! Contracts between `clankerdiff-git`, the real Git executable, and `clankerdiff-core`.
 
 use clankerdiff_core::{
-    CommitStack, DiffDocument, DiffScope, DiffSide, FileDiff, FileStatus, LineStat, PatchLineKind, RepoPath,
-    RepositoryAction, ReviewTarget, SourceDocument, SourceResult, SourceUnavailable, StageState,
+    DiffDocument, DiffScope, DiffSide, FileDiff, FileStatus, LineStat, PatchLineKind, RepoPath, RepositoryAction,
+    ReviewTarget, SourceDocument, SourceResult, SourceUnavailable, StageState,
 };
 use clankerdiff_git::{
-    GitError, GitRepository, MAX_SOURCE_FILE_BYTES, read_source_file,
+    GitError, GitRepository, MAX_SOURCE_FILE_BYTES, ReviewBase, read_source_file,
     testing::{RepoFixture, RepoFixtureBuilder},
 };
 use std::{error::Error, fs};
@@ -627,35 +627,83 @@ async fn snapshots_capture_external_symlink_targets_without_reading_them() -> Re
 }
 
 #[tokio::test]
-async fn commit_stacks_list_branch_commits_since_the_default_branch() -> Result<(), GitError> {
-    assert_eq!(RepoFixture::init().repository().await.commit_stack().await?, None);
+async fn commit_stacks_describe_each_commit_since_the_base() -> Result<(), Box<dyn Error>> {
+    let repo = RepoFixtureBuilder::new().file("a.txt", "one\n").committed().build();
+    let repository = repo.repository().await;
+    let start = base(&repository, None).await?;
+    repo.commit_file("a.txt", "two\n", "Change\n\nExplains the change\nover two lines.");
+
+    let stack = repository.commit_stack(&start).await?.ok_or("commit stack")?;
+    let [commit] = stack.commits.as_slice() else { return Err("expected one commit".into()) };
+    assert_eq!(commit.subject, "Change");
+    assert_eq!(commit.body, "Explains the change\nover two lines.");
+    assert_eq!(commit.stat, Some(LineStat { added: 1, deleted: 1, files: 1 }));
+    assert!(commit.committed_at.is_some_and(|time| time > 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unborn_repositories_have_no_review_base() -> Result<(), GitError> {
+    assert_eq!(RepoFixture::init().repository().await.review_base(None).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_bases_start_where_head_split_from_the_default_branch() -> Result<(), Box<dyn Error>> {
     let repo = RepoFixtureBuilder::new().file("a.txt", "one\n").committed().build();
     repo.git(&["checkout", "-b", "feature"]);
-    repo.write("a.txt", "two\n");
-    let first = repo.commit("First change\n\nExplains the change\nover two lines.");
-    repo.write("a.txt", "three\n");
-    let second = repo.commit("Second change");
-    let stack = || async { repo.repository().await.commit_stack().await };
-    let ids = |stack: &CommitStack| -> Vec<_> { stack.commits.iter().map(|commit| commit.id.clone()).collect() };
+    let first = repo.commit_file("a.txt", "two\n", "First");
+    repo.commit_file("a.txt", "three\n", "Second");
+    let repository = repo.repository().await;
 
-    let local = stack().await?.expect("a stack on top of main");
-    assert_eq!(local.base_ref, "main");
-    assert_eq!(ids(&local), [first.clone(), second.clone()]);
-    assert_eq!(local.commits[0].subject, "First change");
-    assert_eq!(local.commits[0].body, "Explains the change\nover two lines.");
-    assert_eq!(local.commits[1].body, "");
-    assert_eq!(local.commits[0].stat, Some(LineStat { added: 1, deleted: 1, files: 1 }));
-    assert!(local.commits[0].committed_at.is_some_and(|time| time > 0));
+    let local = base(&repository, None).await?;
+    assert_eq!(local.label(), "main");
+    assert_eq!(subjects(&repository, &local).await?, ["First", "Second"]);
 
     repo.git(&["update-ref", "refs/remotes/origin/trunk", &first.to_string()]);
     repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
-    let remote = stack().await?.expect("a stack on top of origin/trunk");
-    assert_eq!(remote.base_ref, "origin/trunk");
-    assert_eq!(ids(&remote), [second]);
+    let remote = base(&repository, None).await?;
+    assert_eq!(remote.label(), "origin/trunk");
+    assert_eq!(subjects(&repository, &remote).await?, ["Second"]);
+    Ok(())
+}
 
-    repo.git(&["update-ref", "-d", "refs/remotes/origin/HEAD"]);
-    repo.git(&["branch", "-m", "main", "trunk"]);
-    assert_eq!(stack().await?, None);
+#[tokio::test]
+async fn review_bases_fall_back_to_head_without_a_default_branch() -> Result<(), Box<dyn Error>> {
+    let repo = RepoFixtureBuilder::new().branch("agent/task").file("a.txt", "one\n").committed().build();
+    let repository = repo.repository().await;
+    let start = base(&repository, None).await?;
+    assert_eq!(start.label(), repo.head().short());
+
+    repo.commit_file("a.txt", "two\n", "Agent change");
+    assert_eq!(subjects(&repository, &start).await?, ["Agent change"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_bases_stay_anchored_while_the_branch_moves() -> Result<(), Box<dyn Error>> {
+    let repo = RepoFixtureBuilder::new().file("a.txt", "one\n").committed().build();
+    let repository = repo.repository().await;
+    let start = base(&repository, None).await?;
+    repo.commit_file("a.txt", "on main\n", "On main");
+    repo.git(&["checkout", "-b", "feature"]);
+    repo.commit_file("a.txt", "on feature\n", "On feature");
+
+    let anchored = base(&repository, Some(start)).await?;
+    assert_eq!(subjects(&repository, &anchored).await?, ["On main", "On feature"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_bases_move_back_when_history_is_rewritten_past_them() -> Result<(), Box<dyn Error>> {
+    let repo = RepoFixtureBuilder::new().branch("agent/task").file("a.txt", "one\n").committed().build();
+    repo.commit_file("a.txt", "two\n", "Agent change");
+    let repository = repo.repository().await;
+    let start = base(&repository, None).await?;
+    repo.git(&["commit", "--amend", "-m", "Amended"]);
+
+    let rewritten = base(&repository, Some(start)).await?;
+    assert_eq!(subjects(&repository, &rewritten).await?, ["Amended"]);
     Ok(())
 }
 
@@ -725,4 +773,13 @@ async fn a_file_larger_than_its_reported_size_is_read_only_up_to_the_source_limi
     assert!(matches!(read_source_file(&pipe).await, Err(SourceUnavailable::TooLarge { .. })));
     assert!(writer.join().map_err(|_| "writer panicked")?.is_err());
     Ok(())
+}
+
+async fn base(repository: &GitRepository, previous: Option<ReviewBase>) -> Result<ReviewBase, Box<dyn Error>> {
+    Ok(repository.review_base(previous).await?.ok_or("HEAD has no commit")?)
+}
+
+async fn subjects(repository: &GitRepository, base: &ReviewBase) -> Result<Vec<String>, Box<dyn Error>> {
+    let stack = repository.commit_stack(base).await?.ok_or("commit stack")?;
+    Ok(stack.commits.into_iter().map(|commit| commit.subject).collect())
 }

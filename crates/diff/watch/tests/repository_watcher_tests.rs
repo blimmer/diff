@@ -5,13 +5,13 @@ mod test_result;
 #[path = "support/wait.rs"]
 mod wait;
 
-use clankerdiff_core::{DiffDocument, DiffScope, RepoPath, RepositoryAction, ReviewTarget, StageState};
+use clankerdiff_core::{DiffDocument, DiffScope, RepoPath, RepositoryAction, StageState};
 use clankerdiff_git::testing::{RepoFixture, RepoFixtureBuilder};
-use clankerdiff_watch::{RepositoryRequest, RepositoryWatcher, WatchOptions};
+use clankerdiff_watch::{RepositoryRequest, RepositoryState, RepositoryWatcher, WatchOptions};
 use repository_watcher_assertions::{assert_snapshot_unchanged, healthy, wait_for_snapshot};
 use std::time::Duration;
 use test_result::TestResult;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use wait::{observe, wait_for, wait_until};
 
 #[tokio::test]
@@ -298,8 +298,10 @@ async fn watched_snapshots_are_immutable_and_scope_requests_publish_before_ackno
     }
     assert_eq!(original.files.len(), 0);
     assert!(!snapshots.has_changed()?);
-    let expected = repository.snapshot_with_sources(DiffScope::Both).await?;
-    assert_eq!(*healthy(&snapshots.borrow())?, expected);
+    let published = healthy(&snapshots.borrow())?;
+    let expected =
+        DiffDocument { commits: published.commits.clone(), ..repository.snapshot_with_sources(DiffScope::Both).await? };
+    assert_eq!(*published, expected);
     let (result_tx, completion) = oneshot::channel();
     watcher.request_tx.send(RepositoryRequest::SetTarget { target: DiffScope::Staged.into(), result_tx }).await?;
     wait_for("raw scope acknowledgement", completion).await??;
@@ -360,26 +362,25 @@ async fn new_nested_directories_and_ignore_changes_are_observed() -> TestResult 
 async fn snapshots_carry_the_commit_stack_and_follow_new_commits() -> TestResult {
     let repo = RepoFixtureBuilder::new().file("file.txt", "original\n").committed().build();
     repo.git(&["checkout", "-b", "feature"]);
-    repo.write("file.txt", "first\n");
-    let first = repo.commit("First");
+    let first = repo.commit_file("file.txt", "first\n", "First");
     let watcher = watcher(&repo).await?;
-    let commit_ids = |document: &DiffDocument| {
-        document.commits.as_ref().map(|stack| stack.commits.iter().map(|commit| commit.id.clone()).collect::<Vec<_>>())
-    };
-    assert_eq!(commit_ids(&watcher.state_rx.borrow().snapshot), Some(vec![first.clone()]));
+    let mut commit_page = watcher.handle().subscribe(first).await?;
+    assert_eq!(added_lines(healthy(&commit_page.borrow())?.as_ref(), "file.txt"), vec!["first"]);
 
-    let commit_state = watcher.handle().subscribe(first.clone()).await?;
-    let commit_snapshot = healthy(&commit_state.borrow())?;
-    assert_eq!(commit_snapshot.target, ReviewTarget::Commit(first.clone()));
-    assert_eq!(added_lines(&commit_snapshot, "file.txt"), vec!["first"]);
+    repo.commit_file("file.txt", "second\n", "Second");
+    wait_for_commits(&mut watcher.state_rx.clone(), &["First", "Second"]).await;
+    wait_for_commits(&mut commit_page, &["First", "Second"]).await;
+    Ok(())
+}
 
-    repo.write("file.txt", "second\n");
-    let second = repo.commit("Second");
-    let mut state = watcher.state_rx.clone();
-    wait_until("the working tree sees the new commit", || {
-        commit_ids(&state.borrow_and_update().snapshot) == Some(vec![first.clone(), second.clone()])
-    })
-    .await;
+#[tokio::test]
+async fn commits_made_after_the_session_starts_on_the_default_branch_are_listed() -> TestResult {
+    let repo = RepoFixtureBuilder::new().file("file.txt", "original\n").committed().build();
+    let watcher = watcher(&repo).await?;
+    repo.commit_file("file.txt", "on main\n", "On main");
+    repo.git(&["checkout", "-b", "feature"]);
+    repo.commit_file("file.txt", "on feature\n", "On feature");
+    wait_for_commits(&mut watcher.state_rx.clone(), &["On main", "On feature"]).await;
     Ok(())
 }
 
@@ -401,6 +402,14 @@ fn added_lines(published: &DiffDocument, path: &str) -> Vec<String> {
         .filter(|line| line.new_line_no.is_some() && line.old_line_no.is_none())
         .map(|line| line.text.to_string())
         .collect()
+}
+
+async fn wait_for_commits(state: &mut watch::Receiver<RepositoryState>, subjects: &[&str]) {
+    wait_until(&format!("the commit stack {subjects:?}"), || {
+        let snapshot = &state.borrow_and_update().snapshot;
+        snapshot.commits.iter().flat_map(|stack| &stack.commits).map(|commit| &commit.subject).eq(subjects)
+    })
+    .await;
 }
 
 fn stage_state(published: &DiffDocument, path: &str) -> Option<StageState> {
