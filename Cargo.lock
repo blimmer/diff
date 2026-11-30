@@ -1036,9 +1036,9 @@ checksum = "76a2e8124351fda1ef8aaaa3bbd7ebbcb486bbcd4225aca0aa0d84bb2db8fecb"
 
 [[package]]
 name = "arrayvec"
-version = "0.7.8"
+version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "as-raw-xcb-connection"
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-cli"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-client"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-core"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-fingerprint",
  "clankerdiff-ui-core",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-desktop"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
@@ -1634,7 +1634,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-fingerprint"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "blake3",
  "serde",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-git"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-git",
@@ -1656,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-lspd"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-lspd",
  "clap",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-markdown"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-fingerprint",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-protocol"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1705,7 +1705,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-ratatui"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "bitflags 2.13.2",
  "clankerdiff-client",
@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-remote"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "humantime",
  "serde",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-rouge"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-server"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "async-channel",
  "axum",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-symbols"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-core",
  "rouge-syntax",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-ui-core"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "arborium-theme",
  "clankerdiff-fingerprint",
@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-watch"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-git",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-web"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "async-channel",
  "clankerdiff-client",
@@ -5452,9 +5452,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -7441,9 +7441,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
 
 [[package]]
 name = "zune-jpeg"

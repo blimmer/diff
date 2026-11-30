@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.7](https://github.com/jcarver989/diff/compare/clankerdiff-watch-v0.10.6...clankerdiff-watch-v0.10.7) - 2026-11-30
+
+### Fixed
+
+- *(watch)* anchor commit stacks on the session's split point ([#168](https://github.com/jcarver989/diff/pull/168))
+
 ## [0.8.1](https://github.com/jcarver989/diff/compare/clankerdiff-watch-v0.8.0...clankerdiff-watch-v0.8.1) - 2026-10-31
 
 ### Added
