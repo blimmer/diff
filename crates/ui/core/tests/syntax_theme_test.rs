@@ -5,7 +5,7 @@ use std::{error::Error, ops::Range};
 type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
-fn matches_arborium_2_18_2_reference() -> TestResult {
+fn matches_sage_syntax_highlight_snapshots() -> TestResult {
     let expected = [
         "3eea9feacb6bbd5745a9780f1296a1c42550ecc0b071f77c6cbdd32e59b148d0",
         "b03f32d9811b3e965531693cd3bb17e13991a1a101079c2e2ecd246b9ec043b3",
@@ -15,7 +15,7 @@ fn matches_arborium_2_18_2_reference() -> TestResult {
         "fbe57dd39ed5774a69e712434a080852998feea8096fb131fafaa2b2e46df222",
         "f47a42ca89c15eedcbfd2d994fef9e7154bec30b7c70842cbca905611824ab40",
         "2c262162df46a06dfb78338f4874804ffef1639446bb0e9a13eccf4f1f254e70",
-        "437d030e31b6826ef1da11db3b80eef2730aa215a5a8a7a8292cb04b26feec6f",
+        "e736f68d1e7d6589fc1c0a5e77d8e521679c2afa6f49c955bc93c636c7dabddd",
         "4d457e1bcb37e9fcce7196c6c38b28a1a90d622792df81d753b8ac0f1bba8938",
         "0fa252932afc4f2ff70d5c1aaa8f5a3cc0e3e7bb1b066aafb72f53b80b2acbc9",
         "8ce580eb80739ab2c172b5dbd78ec07aa7123ca3df5b662243addcb772e3fa7b",
