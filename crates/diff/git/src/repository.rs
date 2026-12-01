@@ -2,9 +2,8 @@
 
 use crate::{GitError, command, command::CatFileBatch, path};
 use clankerdiff_core::{
-    CommitId, CommitStack, CommitSummary, DiffDocument, DiffScope, DiffSide, FileDiff, FileStatus, Fingerprint,
-    LineStat, RepoPath, RepositoryAction, ReviewTarget, SourceDocument, SourceResult, SourceUnavailable, UntrackedFile,
-    parse_porcelain_v1_z,
+    DiffDocument, DiffScope, DiffSide, FileDiff, FileStatus, Fingerprint, RepoPath, RepositoryAction, ReviewTarget,
+    SourceDocument, SourceResult, SourceUnavailable, UntrackedFile, parse_porcelain_v1_z,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -20,14 +19,6 @@ const STATUS_ARGS: [&str; 5] = ["--no-optional-locks", "status", "--porcelain=v1
 pub use clankerdiff_core::MAX_SOURCE_FILE_BYTES;
 pub const MAX_SOURCE_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_UNTRACKED_SNAPSHOT_BYTES: u64 = MAX_SOURCE_ARCHIVE_BYTES;
-const BASE_REFS: [&str; 5] = [
-    "refs/remotes/origin/HEAD",
-    "refs/remotes/origin/main",
-    "refs/remotes/origin/master",
-    "refs/heads/main",
-    "refs/heads/master",
-];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
     Empty,
@@ -68,19 +59,6 @@ struct CapturedSources {
     /// Old and new results for each file, in document order.
     sides: Vec<[SourceResult; 2]>,
     worktree_ids: HashMap<RepoPath, Fingerprint>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewBase {
-    pub commit: CommitId,
-    pub branch: Option<String>,
-}
-
-impl ReviewBase {
-    #[must_use]
-    pub fn label(&self) -> &str {
-        self.branch.as_deref().unwrap_or_else(|| self.commit.short())
-    }
 }
 
 /// A discovered Git worktree and its native operations.
@@ -193,65 +171,6 @@ impl GitRepository {
             }
         }
         Err(GitError::UnstableSnapshot)
-    }
-
-    pub async fn review_base(&self, previous: Option<ReviewBase>) -> Result<Option<ReviewBase>, GitError> {
-        let default_branch = self.default_branch().await?;
-        let anchors = previous
-            .map(|base| (base.commit.to_string(), base.branch))
-            .into_iter()
-            .chain(default_branch.map(|(reference, name)| (reference.to_owned(), Some(name))))
-            .chain([("HEAD".to_owned(), None)]);
-        for (anchor, branch) in anchors {
-            if let Some(commit) = self.merge_base(&anchor, "HEAD").await? {
-                return Ok(Some(ReviewBase { commit, branch }));
-            }
-        }
-        Ok(None)
-    }
-
-    pub async fn commit_stack(&self, base: &ReviewBase) -> Result<Option<CommitStack>, GitError> {
-        let range = format!("{}..HEAD", base.commit);
-        let log = command::run(
-            &self.root,
-            "list branch commits",
-            [
-                "log",
-                "--reverse",
-                "--first-parent",
-                "--numstat",
-                "--format=%x1e%H%x1f%ct%x1f%s%x1f%b%x1d",
-                "--max-count=200",
-                &range,
-                "--",
-            ],
-        )
-        .await;
-        match log {
-            Ok(log) => {
-                Ok(Some(CommitStack { base_ref: base.label().to_owned(), commits: parse_commit_log(&log.stdout)? }))
-            }
-            Err(GitError::CommandFailed { .. }) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    async fn default_branch(&self) -> Result<Option<(&'static str, String)>, GitError> {
-        let format = "--format=%(refname)%09%(if)%(symref)%(then)%(symref:short)%(else)%(refname:short)%(end)";
-        let output =
-            command::run(&self.root, "resolve base branch", ["for-each-ref", format].into_iter().chain(BASE_REFS))
-                .await?;
-        let output = String::from_utf8_lossy(&output.stdout);
-        let found = output.lines().filter_map(|line| line.split_once('\t')).collect::<HashMap<_, _>>();
-        Ok(BASE_REFS.iter().find_map(|candidate| found.get(candidate).map(|name| (*candidate, (*name).to_owned()))))
-    }
-
-    async fn merge_base(&self, left: &str, right: &str) -> Result<Option<CommitId>, GitError> {
-        match command::run(&self.root, "resolve merge base", ["merge-base", left, right]).await {
-            Ok(output) => Ok(Some(parse_commit_id(&output.stdout)?)),
-            Err(GitError::CommandFailed { .. }) => Ok(None),
-            Err(error) => Err(error),
-        }
     }
 
     async fn sources(&self, target: &ReviewTarget) -> Result<[Source; 2], GitError> {
@@ -784,38 +703,6 @@ fn has_side(file: &FileDiff, side: DiffSide) -> bool {
         DiffSide::Old => !matches!(file.status, FileStatus::Added | FileStatus::Untracked),
         DiffSide::New => file.status != FileStatus::Deleted,
     }
-}
-
-fn parse_commit_log(output: &[u8]) -> Result<Vec<CommitSummary>, GitError> {
-    output
-        .split(|byte| *byte == 0x1e)
-        .filter(|record| !record.is_empty())
-        .map(|record| {
-            let record = String::from_utf8_lossy(record);
-            let (message, numstat) = record.split_once('\u{1d}').unwrap_or((&record, ""));
-            let mut fields = message.splitn(4, '\u{1f}');
-            let id = fields.next().unwrap_or_default();
-            let committed_at = fields.next().and_then(|time| time.parse().ok());
-            let subject = fields.next().unwrap_or_default().to_owned();
-            let body = fields.next().unwrap_or_default().trim().to_owned();
-            let stat = numstat.lines().filter_map(parse_numstat).fold(LineStat::default(), |stat, (added, deleted)| {
-                LineStat { added: stat.added + added, deleted: stat.deleted + deleted, files: stat.files + 1 }
-            });
-            Ok(CommitSummary { id: CommitId::new(id)?, subject, body, stat: Some(stat), committed_at })
-        })
-        .collect()
-}
-
-fn parse_commit_id(stdout: &[u8]) -> Result<CommitId, GitError> {
-    Ok(CommitId::new(String::from_utf8_lossy(stdout).trim())?)
-}
-
-fn parse_numstat(line: &str) -> Option<(usize, usize)> {
-    let mut fields = line.split('\t');
-    let added = fields.next()?;
-    let deleted = fields.next()?;
-    fields.next()?;
-    Some((added.parse().unwrap_or(0), deleted.parse().unwrap_or(0)))
 }
 
 fn resolve_blob(

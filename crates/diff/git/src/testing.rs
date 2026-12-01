@@ -121,6 +121,13 @@ impl RepoFixture {
         self.run_git(args);
     }
 
+    pub fn branch_with_commits(&self, branch: &str, subjects: &[&str]) {
+        self.git(&["checkout", "-b", branch]);
+        for subject in subjects {
+            self.git(&["commit", "--allow-empty", "-m", subject]);
+        }
+    }
+
     fn run_git(&self, args: &[&str]) -> String {
         let output = Command::new("git").current_dir(&self.root).args(args).output().expect("git must run");
         assert!(output.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&output.stderr));

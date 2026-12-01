@@ -1,7 +1,7 @@
 //! Errors produced by native Git and filesystem operations.
 
 use clankerdiff_core::{CommitIdError, DiffError, RepoPathError};
-use std::{io, path::PathBuf};
+use std::{io, num::ParseIntError, path::PathBuf};
 
 /// An error from repository discovery, Git execution, or worktree access.
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +26,12 @@ pub enum GitError {
     NotAFile {
         /// The rejected path.
         path: String,
+    },
+    /// A requested review base does not resolve to a commit that shares history with HEAD.
+    #[error("`{name}` does not name a commit that shares history with HEAD")]
+    UnknownBase {
+        /// The requested branch, ref or commit.
+        name: String,
     },
     /// A commit message was empty or only whitespace.
     #[error("commit message must not be empty")]
@@ -67,6 +73,8 @@ pub enum GitError {
     /// Repository metadata or worktree content changed during capture.
     #[error("repository changed while capturing the snapshot")]
     UnstableSnapshot,
+    #[error("invalid commit count: {0}")]
+    InvalidCommitCount(#[from] ParseIntError),
     #[error(transparent)]
     InvalidCommitId(#[from] CommitIdError),
     /// Core diff normalization failed.
