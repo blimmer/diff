@@ -98,10 +98,13 @@ impl ReviewWidget for DiffReviewState {
         self.handle_repository_prompt_key(key)
     }
     fn handle_picker_key(&mut self, key: KeyEvent) -> InputOutcome<DiffReviewEvent> {
+        if matches!(self.overlay, Some(Overlay::Bases(_))) {
+            return self.handle_search_key(key);
+        }
         self.handle_commit_picker_key(key)
     }
     fn handle_help_key(&mut self, key: KeyEvent) -> Option<InputOutcome<DiffReviewEvent>> {
-        Some(self.handle_palette_key(key))
+        Some(self.handle_search_key(key))
     }
     fn handle_overlay_mouse(&mut self, mouse: MouseEvent) -> InputOutcome<DiffReviewEvent> {
         let position = Position::new(mouse.column, mouse.row);
@@ -117,15 +120,19 @@ impl ReviewWidget for DiffReviewState {
                 let step = if mouse.kind == MouseEventKind::ScrollUp { -1 } else { 1 };
                 match phase {
                     InteractionPhase::Help => ReviewCommand::ScrollHelp(step).into(),
-                    InteractionPhase::CommitPicker => DiffReviewCommand::MoveCommitPicker(step),
+                    InteractionPhase::CommitPicker | InteractionPhase::BasePicker => {
+                        DiffReviewCommand::MovePicker(step)
+                    }
                     _ => return InputOutcome::Consumed,
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => match self.hit_at(position).map(|hit| hit.command.clone()) {
-                Some(command) if phase == InteractionPhase::Help => return self.run_palette_entry(command),
+                Some(command) if phase == InteractionPhase::Help => return self.choose_search_entry(command),
                 Some(command) => command,
-                None if matches!(phase, InteractionPhase::Help | InteractionPhase::CommitPicker)
-                    && self.hit_layout.overlay.is_some_and(|overlay| !overlay.contains(position)) =>
+                None if matches!(
+                    phase,
+                    InteractionPhase::Help | InteractionPhase::CommitPicker | InteractionPhase::BasePicker
+                ) && self.hit_layout.overlay.is_some_and(|overlay| !overlay.contains(position)) =>
                 {
                     ReviewCommand::Cancel.into()
                 }
@@ -159,10 +166,10 @@ impl DiffReviewState {
         let command = match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'p') => ReviewCommand::Cancel.into(),
             KeyCode::Enter => DiffReviewCommand::GoToPage(highlighted),
-            KeyCode::Up | KeyCode::Char('k') => DiffReviewCommand::MoveCommitPicker(-1),
-            KeyCode::Down | KeyCode::Char('j') => DiffReviewCommand::MoveCommitPicker(1),
-            KeyCode::Home | KeyCode::Char('g') => DiffReviewCommand::MoveCommitPicker(isize::MIN),
-            KeyCode::End | KeyCode::Char('G') => DiffReviewCommand::MoveCommitPicker(isize::MAX),
+            KeyCode::Up | KeyCode::Char('k') => DiffReviewCommand::MovePicker(-1),
+            KeyCode::Down | KeyCode::Char('j') => DiffReviewCommand::MovePicker(1),
+            KeyCode::Home | KeyCode::Char('g') => DiffReviewCommand::MovePicker(isize::MIN),
+            KeyCode::End | KeyCode::Char('G') => DiffReviewCommand::MovePicker(isize::MAX),
             KeyCode::Char(digit @ '1'..='9') => {
                 DiffReviewCommand::GoToPage(digit.to_digit(10).map_or(0, |digit| digit as usize - 1))
             }

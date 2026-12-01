@@ -1,5 +1,5 @@
 use crate::fuzzy::fuzzy_filter;
-use std::collections::HashMap;
+use std::{borrow::Borrow, collections::HashMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerOption {
@@ -42,8 +42,8 @@ impl PickerRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerState {
-    options: Vec<PickerOption>,
+pub struct PickerState<T = PickerOption> {
+    options: Vec<T>,
     groups: Vec<Option<usize>>,
     filtered: bool,
     limit: Option<usize>,
@@ -53,9 +53,9 @@ pub struct PickerState {
     highlighted: usize,
 }
 
-impl PickerState {
+impl<T: Borrow<PickerOption>> PickerState<T> {
     #[must_use]
-    pub fn new(options: Vec<PickerOption>) -> Self {
+    pub fn new(options: Vec<T>) -> Self {
         let mut state = Self {
             options: Vec::new(),
             groups: Vec::new(),
@@ -95,18 +95,18 @@ impl PickerState {
     }
 
     #[must_use]
-    pub fn options(&self) -> &[PickerOption] {
+    pub fn options(&self) -> &[T] {
         &self.options
     }
 
-    pub fn set_options(&mut self, options: Vec<PickerOption>) {
+    pub fn set_options(&mut self, options: Vec<T>) {
         self.options = options;
         let mut order = HashMap::new();
         self.groups = self
             .options
             .iter()
             .map(|option| {
-                option.group.as_deref().map(|group| {
+                option.borrow().group.as_deref().map(|group| {
                     let next = order.len();
                     *order.entry(group).or_insert(next)
                 })
@@ -122,14 +122,14 @@ impl PickerState {
 
     #[must_use]
     pub fn highlighted(&self) -> Option<usize> {
-        self.matches.get(self.highlighted).copied().filter(|&index| !self.options[index].disabled)
+        self.matches.get(self.highlighted).copied().filter(|&index| !self.options[index].borrow().disabled)
     }
 
     pub fn highlight(&mut self, index: usize) -> bool {
         let Some(position) = self.positions.get(index).copied().flatten() else {
             return false;
         };
-        let enabled = !self.options[index].disabled;
+        let enabled = !self.options[index].borrow().disabled;
         if enabled {
             self.highlighted = position;
         }
@@ -155,7 +155,7 @@ impl PickerState {
         let mut rows = Vec::with_capacity(self.matches.len());
         let mut group = None;
         for &index in &self.matches {
-            let option_group = self.options[index].group.as_deref();
+            let option_group = self.options[index].borrow().group.as_deref();
             if option_group != group {
                 if option_group.is_some() {
                     rows.push(PickerRow::Group(index));
@@ -169,7 +169,7 @@ impl PickerState {
 
     fn refilter(&mut self) {
         if self.filtered {
-            let keys = self.options.iter().map(|option| option.text.as_str());
+            let keys = self.options.iter().map(|option| option.borrow().text.as_str());
             fuzzy_filter(&self.query, keys, &mut self.matches);
         } else {
             self.matches.clear();
@@ -191,7 +191,7 @@ impl PickerState {
     fn enabled_from(&self, start: usize, step: isize) -> Option<usize> {
         let mut position = start;
         loop {
-            if !self.options[*self.matches.get(position)?].disabled {
+            if !self.options[*self.matches.get(position)?].borrow().disabled {
                 return Some(position);
             }
             position = position.checked_add_signed(step)?;

@@ -1,8 +1,8 @@
 //! Renderer-native components backed by shared semantic design roles.
 
-use crate::{RatatuiTheme, RatatuiUiTheme};
+use crate::{DiffReviewCommand, RatatuiTheme, RatatuiUiTheme, state::Hit};
 pub use clankerdiff_ui_core::{ButtonVariant, ModalSize, NoticeTone, SelectionState};
-use clankerdiff_ui_core::{ControlState, InteractionState, PickerRow, PickerState};
+use clankerdiff_ui_core::{ControlState, InteractionState, PickerOption, PickerRow, PickerState};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Position, Rect},
@@ -10,7 +10,8 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap},
 };
-use unicode_width::UnicodeWidthStr;
+use std::borrow::Borrow;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub(crate) const ACTION_BAR_HEIGHT: u16 = 1;
 
@@ -229,14 +230,23 @@ impl<'a> Modal<'a> {
 
 pub(crate) struct PickerArea {
     pub cursor: Option<Position>,
-    pub rows: Vec<(Rect, usize)>,
+    rows: Vec<(Rect, usize)>,
+}
+
+impl PickerArea {
+    pub fn register<'a>(self, hits: &mut Vec<Hit>, item: impl Fn(usize) -> (DiffReviewCommand, &'a str)) {
+        hits.extend(self.rows.into_iter().map(|(area, index)| {
+            let (command, label) = item(index);
+            Hit::new(area, command, label)
+        }));
+    }
 }
 
 pub(crate) fn render_picker<'l>(
     area: Rect,
     buffer: &mut Buffer,
     theme: &RatatuiTheme,
-    picker: &PickerState,
+    picker: &PickerState<impl Borrow<PickerOption>>,
     query: Option<&str>,
     pointer: Option<Position>,
     lines: impl FnOnce(usize) -> Vec<Line<'l>>,
@@ -251,11 +261,11 @@ pub(crate) fn render_picker<'l>(
         list = Rect { y: area.y + 1, height: area.height - 1, ..area };
         Position::new(area.x.saturating_add(column).min(area.right().saturating_sub(1)), area.y)
     });
-    if picker.matches().is_empty() {
+    let rows = picker.rows();
+    if rows.is_empty() {
         Paragraph::new(" No matches").style(base.fg(theme.ui.text_muted)).render(list, buffer);
     }
     let lines = lines(usize::from(list.width).saturating_sub(HIGHLIGHT.width()));
-    let rows = picker.rows();
     let highlighted = picker.highlighted().map(PickerRow::Option);
     let current = rows.iter().position(|row| Some(*row) == highlighted);
     let offset = current.map_or(0, |row| (row + 1).saturating_sub(usize::from(list.height)));
@@ -264,7 +274,7 @@ pub(crate) fn render_picker<'l>(
         let area = Rect { y, height: 1, ..list };
         let (index, style, marker) = match row {
             PickerRow::Group(index) => {
-                let title = picker.options()[index].group.as_deref().unwrap_or_default();
+                let title = picker.options()[index].borrow().group.as_deref().unwrap_or_default();
                 Paragraph::new(format!(" {title}")).style(base.fg(theme.ui.accent)).render(area, buffer);
                 continue;
             }
@@ -303,4 +313,24 @@ impl Widget for EmptyState<'_> {
 
 pub(crate) fn render_modal_text(area: Rect, buffer: &mut Buffer, text: impl Into<Text<'static>>, theme: &RatatuiTheme) {
     Paragraph::new(text).style(theme.ui.selection_style(SelectionState::None)).render(area, buffer);
+}
+
+pub(crate) fn truncate_picker_text(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for character in text.chars() {
+        let next = character.width().unwrap_or(0);
+        if used + next + 1 > width {
+            break;
+        }
+        out.push(character);
+        used += next;
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
 }

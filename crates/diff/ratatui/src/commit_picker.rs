@@ -1,8 +1,8 @@
 use crate::{
     DiffReviewCommand, DiffReviewState, RatatuiTheme,
-    state::{Hit, Overlay},
+    state::Overlay,
     style::stat_spans,
-    ui::{Modal, ModalSize, SelectionState, render_picker},
+    ui::{Modal, ModalSize, SelectionState, render_picker, truncate_picker_text},
 };
 use clankerdiff_core::{CommitPage, LineStat};
 use ratatui::{
@@ -12,7 +12,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, Widget, Wrap},
 };
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 const ID_WIDTH: usize = 13;
 const AGE_WIDTH: usize = 5;
@@ -57,11 +57,7 @@ pub(crate) fn render_commit_picker(
     if let (Some(details), Some(page)) = (details, pages.get(picker.highlighted())) {
         render_preview(details, buffer, page, theme);
     }
-    let hits = rows
-        .rows
-        .into_iter()
-        .map(|(row, index)| Hit::new(row, DiffReviewCommand::GoToPage(index), pages[index].subject.clone()));
-    state.hits.extend(hits);
+    rows.register(&mut state.hits, |i| (DiffReviewCommand::GoToPage(i), &pages[i].subject));
     Some(content)
 }
 
@@ -133,7 +129,7 @@ fn commit_rows(pages: &[CommitPage], width: usize, theme: &RatatuiTheme) -> Vec<
             if show_id {
                 spans.push(Span::styled(format!("{:<ID_WIDTH$}", page.id_label()), muted));
             }
-            spans.push(Span::raw(pad(&truncate(&page.subject, subject_width), subject_width)));
+            spans.push(Span::raw(pad(&truncate_picker_text(&page.subject, subject_width), subject_width)));
             if show_age {
                 spans.push(Span::styled(format!("{:>AGE_WIDTH$}", page.age.as_deref().unwrap_or_default()), muted));
             }
@@ -153,26 +149,6 @@ fn padded_stat(stat: Option<LineStat>, theme: &RatatuiTheme) -> Vec<Span<'static
     let spans = stat.map_or_else(Vec::new, |stat| stat_spans(stat, theme).to_vec());
     let width: usize = spans.iter().map(Span::width).sum();
     [vec![Span::raw(" ".repeat(STAT_WIDTH.saturating_sub(width)))], spans].concat()
-}
-
-fn truncate(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for character in text.chars() {
-        let next = character.width().unwrap_or(0);
-        if used + next + 1 > width {
-            break;
-        }
-        out.push(character);
-        used += next;
-    }
-    if width > 0 {
-        out.push('…');
-    }
-    out
 }
 
 fn pad(text: &str, width: usize) -> String {

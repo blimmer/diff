@@ -1,7 +1,7 @@
 use crate::{
     DiffReviewCommand, InteractionPhase, KeyBinding, NavigationPane, ReviewOptions, ThemeChoice,
     default_diff_keybindings,
-    palette::CommandPalette,
+    palette::Choice,
     patch_layout::{PatchContentLayout, PatchVisualLayout},
     render::{FILE_CHEVRON_WIDTH, GAP_EXPAND_WIDTH},
     text::{FitOptions, FitPosition},
@@ -14,6 +14,7 @@ use clankerdiff_core::{
     ViewMode, ViewportAnchor,
 };
 use clankerdiff_symbols::{DefinitionCard, DocumentSyntax, NameLookup, SymbolIndex};
+use clankerdiff_ui_core::PickerState;
 use clankerdiff_ui_core::ReviewTheme;
 use ratatui::layout::{Position, Rect};
 use std::{ops::Range, sync::Arc};
@@ -106,8 +107,9 @@ pub(crate) enum RepositoryPrompt {
 
 #[derive(Debug)]
 pub(crate) enum Overlay {
-    Commands(CommandPalette),
+    Commands(PickerState<Choice>),
     Commits(CommitPicker),
+    Bases(PickerState<Choice>),
     Themes(Box<ThemePicker>),
     Repository(RepositoryPrompt),
 }
@@ -117,6 +119,7 @@ impl Overlay {
         match self {
             Self::Commands(_) => InteractionPhase::Help,
             Self::Commits(_) => InteractionPhase::CommitPicker,
+            Self::Bases(_) => InteractionPhase::BasePicker,
             Self::Themes(_) => InteractionPhase::ThemePicker,
             Self::Repository(_) => InteractionPhase::RepositoryPrompt,
         }

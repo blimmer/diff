@@ -104,6 +104,7 @@ fn apply_event(state: &mut DiffReviewState, event: Event) -> Option<Outcome> {
         Some(
             DiffReviewEvent::RepositoryAction(_)
             | DiffReviewEvent::SetTarget(_)
+            | DiffReviewEvent::SetBase(_)
             | DiffReviewEvent::Refresh
             | DiffReviewEvent::Lookup(_),
         )

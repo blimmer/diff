@@ -1,6 +1,7 @@
 use crate::{
     DiffReviewCommand, DiffReviewEvent, DiffReviewState, DiffReviewStatus, FocusPane, InputOutcome, InteractionPhase,
-    KeyEvent, NavigationPane, ReviewCommand, keybindings, state::Overlay, theme_picker::ThemePicker,
+    KeyEvent, NavigationPane, ReviewCommand, keybindings, palette::base_picker, state::Overlay,
+    theme_picker::ThemePicker,
 };
 use clankerdiff_core::{CommandContext, CommitPicker, RepositoryAction, ReviewCapabilities};
 use std::sync::Arc;
@@ -179,8 +180,9 @@ impl DiffReviewState {
                     self.session.submission().formatted,
                 ));
             }
-            C::SetScope(_) | C::CycleScope | C::StepTarget(_) | C::GoToPage(_) => {
-                self.close_overlay(InteractionPhase::CommitPicker);
+            C::SetScope(_) | C::CycleScope | C::StepTarget(_) | C::GoToPage(_) | C::SetBase(_) => {
+                self.overlay = None;
+                self.cursor_position = None;
                 self.mark_dirty();
                 return self.session.target_event(&command).map_or(InputOutcome::Ignored, InputOutcome::Emitted);
             }
@@ -188,10 +190,15 @@ impl DiffReviewState {
                 self.overlay =
                     self.session.commit_pages(since_epoch()).and_then(CommitPicker::new).map(Overlay::Commits);
             }
-            C::MoveCommitPicker(delta) => {
-                if let Some(Overlay::Commits(picker)) = &mut self.overlay {
+            C::MovePicker(delta) => match &mut self.overlay {
+                Some(Overlay::Commits(picker)) => picker.move_by(delta),
+                Some(Overlay::Bases(picker)) => {
                     picker.move_by(delta);
                 }
+                _ => (),
+            },
+            C::OpenBasePicker => {
+                self.overlay = self.session.commits().map(|stack| Overlay::Bases(base_picker(stack)));
             }
             C::Refresh => return InputOutcome::Emitted(DiffReviewEvent::Refresh),
             C::StageAll => {
@@ -273,7 +280,7 @@ impl DiffReviewState {
             C::Review(R::ShowHelp) => self.open_palette(),
             C::Review(R::ScrollHelp(lines)) => {
                 if let Some(Overlay::Commands(palette)) = &mut self.overlay {
-                    palette.picker.move_by(lines);
+                    palette.move_by(lines);
                 }
             }
             C::Review(R::OpenThemePicker) => {

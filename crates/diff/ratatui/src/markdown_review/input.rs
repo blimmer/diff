@@ -211,7 +211,9 @@ impl MarkdownReviewState {
                             self.apply_theme(picker.cancel());
                         }
                     }
-                    InteractionPhase::CommitPicker | InteractionPhase::RepositoryPrompt => {
+                    InteractionPhase::CommitPicker
+                    | InteractionPhase::BasePicker
+                    | InteractionPhase::RepositoryPrompt => {
                         return Ok(InputOutcome::Ignored);
                     }
                 }

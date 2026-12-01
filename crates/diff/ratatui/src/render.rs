@@ -92,7 +92,7 @@ impl StatefulWidget for DiffReviewWidget {
         render_notification(body, buffer, state, &theme);
         let overlay = match &state.overlay {
             Some(Overlay::Repository(_)) => render_repository_prompt(area, buffer, state, &theme),
-            Some(Overlay::Commands(_)) => render_palette(area, buffer, state, &theme),
+            Some(Overlay::Commands(_) | Overlay::Bases(_)) => render_palette(area, buffer, state, &theme),
             Some(Overlay::Commits(_)) => render_commit_picker(area, buffer, state, &theme),
             Some(Overlay::Themes(picker)) => Some(render_theme_picker(area, buffer, picker, &theme, state.pointer)),
             None => None,

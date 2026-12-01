@@ -302,7 +302,7 @@ fn handle_key<T: ReviewWidget>(state: &mut T, key: KeyEvent) -> Result<InputOutc
                 _ => return Ok(InputOutcome::Consumed),
             }
         }
-        InteractionPhase::CommitPicker => {
+        InteractionPhase::CommitPicker | InteractionPhase::BasePicker => {
             let outcome = state.handle_picker_key(key);
             state.mark_dirty();
             return Ok(outcome);

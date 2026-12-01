@@ -5,7 +5,7 @@ use crate::{
     ui::{ActionBar, Button, ButtonVariant},
 };
 use clankerdiff_core::{
-    ControlKind, DRAFT_HINT, KeyState, Toolbar, ToolbarControl, browse_hint, command_entry, tooltip,
+    BaseHealth, ControlKind, DRAFT_HINT, KeyState, Toolbar, ToolbarControl, browse_hint, command_entry, tooltip,
 };
 use ratatui::{
     buffer::Buffer,
@@ -178,8 +178,22 @@ fn toolbar_groups(toolbar: &Toolbar, theme: &RatatuiTheme) -> Vec<Group> {
     leading.extend(toolbar.history.iter().map(button));
     let has_files = !toolbar.history.is_empty();
     let mut groups = vec![Group::new(0, leading)];
-    if has_files && (toolbar.page.is_some() || !toolbar.scopes.is_empty()) {
+    if has_files && (toolbar.base.is_some() || toolbar.page.is_some() || !toolbar.scopes.is_empty()) {
         groups.push(Group::new(0, vec![Item::Divider]));
+    }
+    if let Some(base) = &toolbar.base {
+        let flag = match base.health {
+            BaseHealth::Missing => " ✕",
+            BaseHealth::Stale => " !",
+            BaseHealth::Ok => "",
+        };
+        let mode = if base.pinned { "pinned" } else { "auto" };
+        let label = format!("⎇ {}{flag} · {mode} ▾", base.label);
+        let mut items = vec![Item::control(label, &base.control)];
+        if toolbar.page.is_some() {
+            items.push(Item::Divider);
+        }
+        groups.push(Group { shrink: true, ..Group::new(3, items) });
     }
     if let (Some(label), [previous, next, choose]) = (&toolbar.page, toolbar.stepper.as_slice()) {
         groups.push(Group::new(0, vec![button(previous), button(next)]));
@@ -212,7 +226,7 @@ fn glyph(kind: ControlKind) -> String {
         ControlKind::Forward => "→".to_owned(),
         ControlKind::PreviousCommit => "‹".to_owned(),
         ControlKind::NextCommit => "›".to_owned(),
-        ControlKind::ChooseCommit => "▾".to_owned(),
+        ControlKind::ChooseCommit | ControlKind::ChooseBase => "▾".to_owned(),
         ControlKind::Scope(scope) => scope.title().to_owned(),
         ControlKind::Layout(mode) => format!("{mode:?}"),
     }
@@ -234,7 +248,7 @@ fn fit(groups: &mut Vec<Group>, width: usize) {
 }
 
 fn shorten(items: &mut [Item], excess: usize) -> bool {
-    let [Item::Button { label, .. }] = items else {
+    let [Item::Button { label, .. }, ..] = items else {
         return false;
     };
     let text = label.trim_end_matches(" ▾").trim_end_matches('…');
