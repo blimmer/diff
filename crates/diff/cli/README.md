@@ -55,6 +55,13 @@ On a branch, the review pages through each commit since it diverged from `origin
 clankerdiff review . --ui desktop --scope both --format json --commits
 ```
 
+The base is detected once and kept for the session, so if an agent fetches or switches branches the stack can end up including commits that are already merged. Press `B` (or click the base next to the page stepper) to choose a different branch, ref or commit; your choice is re-resolved on every refresh, so it follows the branch as it moves. Choosing **Auto** detects the base again. A remote session started with `clankerdiff serve` can be changed the same way from any connected client. Reconnecting clients use the server’s current base rather than restoring an earlier choice. To start from a specific base, pass `--base` to `review`, `serve` or `connect`:
+
+```bash
+clankerdiff review . --ui desktop --base origin/main
+clankerdiff connect ws://devbox:7331/ws --base origin/main
+```
+
 ### Skill 
 
 If your harness supports bash interpolation within `SKILL.md` files, you can create a user invocable skill (e.g. `/diff`) that calls `clankerdiff` and sends feedback straight to your agent. For example:

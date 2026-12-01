@@ -1,5 +1,5 @@
 use crate::protocol::{SessionRequest, SessionResponseRef, read_request, write_response};
-use clankerdiff_core::{DiffScope, ReviewSubmission, ReviewTarget};
+use clankerdiff_core::{BaseSelection, DiffScope, ReviewSubmission, ReviewTarget};
 use clankerdiff_server::{DiffServer, ServerOptions};
 use std::{io, path::Path, time::Duration};
 use thiserror::Error;
@@ -9,9 +9,10 @@ pub async fn run(
     path: &Path,
     scope: DiffScope,
     commits: bool,
+    base: BaseSelection,
     launch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Option<ReviewSubmission>, SessionError> {
-    let server = DiffServer::open(path, ServerOptions::default()).await?;
+    let server = DiffServer::open(path, ServerOptions::with_base(base)).await?;
     let listener = server.listen(([127, 0, 0, 1], 0).into()).await?;
     let url = format!("ws://{}/ws", listener.local_addr());
     let result = run_session(&url, &server.initial_target(scope, commits), launch).await;

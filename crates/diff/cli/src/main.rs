@@ -6,7 +6,7 @@ mod tui;
 
 use args::{CapabilitiesArgs, Cli, Command, ConnectArgs, MarkdownArgs, OutputFormat, ReviewArgs, TuiPlacement, Ui};
 use clankerdiff_client::DiffClient;
-use clankerdiff_core::{DiffReviewEvent, DiffScope, ReviewSubmission};
+use clankerdiff_core::{BaseSelection, DiffReviewEvent, DiffScope, ReviewSubmission};
 use clankerdiff_git::GitRepository;
 use clankerdiff_markdown::{MarkdownDocument, MarkdownReviewDecision, MarkdownReviewSubmission, outline};
 use clankerdiff_protocol::{CapabilityResponse, PROTOCOL_VERSION, ReviewOutcome, ReviewResponse};
@@ -40,10 +40,10 @@ fn main() -> ExitCode {
 
 async fn dispatch(command: Command) -> Result<ExitCode, AppError> {
     match command {
-        Command::Serve(args) if args.stdio => serve_stdio(&args.repository).await,
+        Command::Serve(args) if args.stdio => serve_stdio(&args.repository, base(args.base)).await,
         Command::Serve(args) => {
             let format = args.format;
-            let mut server = DiffServer::open(args.repository, ServerOptions::default()).await?;
+            let mut server = DiffServer::open(args.repository, ServerOptions::with_base(base(args.base))).await?;
             let repository_root = PathBuf::from(server.repository_root());
             let listener = server.listen(args.listen).await?;
             eprintln!(
@@ -95,8 +95,12 @@ async fn dispatch(command: Command) -> Result<ExitCode, AppError> {
     }
 }
 
-async fn serve_stdio(repository: &Path) -> Result<ExitCode, AppError> {
-    let server = DiffServer::open(repository, ServerOptions::default()).await?;
+fn base(value: Option<String>) -> BaseSelection {
+    value.map_or(BaseSelection::Auto, BaseSelection::Ref)
+}
+
+async fn serve_stdio(repository: &Path, base: BaseSelection) -> Result<ExitCode, AppError> {
+    let server = DiffServer::open(repository, ServerOptions::with_base(base)).await?;
     server.serve(StreamTransport::new(tokio::io::stdin(), tokio::io::stdout())).await?;
     server.shutdown().await?;
     Ok(ExitCode::SUCCESS)
@@ -108,6 +112,9 @@ async fn connect(args: ConnectArgs) -> Result<ReviewOutcome, AppError> {
         return Err(AppError::DesktopDisabled);
     }
     let client = DiffClient::connect_with_headers(&args.url, args.scope.into(), args.headers).await?;
+    if let Some(base) = args.base {
+        client.set_base(BaseSelection::Ref(base)).await?;
+    }
     let outcome = match args.ui {
         Ui::Tui => tui::run_client(&client),
         #[cfg(feature = "desktop")]
@@ -126,6 +133,7 @@ async fn connect(args: ConnectArgs) -> Result<ReviewOutcome, AppError> {
 async fn run(args: ReviewArgs) -> Result<ReviewResponse, AppError> {
     let repository = GitRepository::discover(&args.repository).await?;
     let root = repository.root().to_path_buf();
+    let base = base(args.base);
     let submission = match args.ui {
         #[cfg(not(feature = "desktop"))]
         Ui::Desktop => return Err(AppError::DesktopDisabled),
@@ -135,12 +143,13 @@ async fn run(args: ReviewArgs) -> Result<ReviewResponse, AppError> {
                 repository: root.clone(),
                 scope: args.scope,
                 commits: args.commits,
+                base,
                 connect: None,
             })
         }),
         Ui::Tui => match args.tui_placement {
             TuiPlacement::Current => {
-                let server = DiffServer::open(&root, ServerOptions::default()).await?;
+                let server = DiffServer::open(&root, ServerOptions::with_base(base)).await?;
                 let transport = server.connect()?;
                 let target = server.initial_target(args.scope, args.commits);
                 let client = DiffClient::from_transport(transport, target.into()).await?;
@@ -150,7 +159,7 @@ async fn run(args: ReviewArgs) -> Result<ReviewResponse, AppError> {
                 outcome?
             }
             TuiPlacement::External => {
-                session::run(&root, args.scope, args.commits, |socket_path| {
+                session::run(&root, args.scope, args.commits, base, |socket_path| {
                     tui::launch(socket_path).map_err(|error| error.to_string())
                 })
                 .await?

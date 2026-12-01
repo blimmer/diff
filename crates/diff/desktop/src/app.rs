@@ -160,8 +160,9 @@ async fn open_client(args: CliArgs, client: Option<DiffClient>) -> Result<(Optio
         return Ok((None, client));
     }
     spawn_tokio(async move {
-        let server =
-            DiffServer::open(args.repository, ServerOptions::default()).await.map_err(|error| error.to_string())?;
+        let server = DiffServer::open(args.repository, ServerOptions::with_base(args.base))
+            .await
+            .map_err(|error| error.to_string())?;
         let transport = server.connect().map_err(|error| error.to_string())?;
         let target = server.initial_target(args.scope, args.commits);
         let client = DiffClient::from_transport(transport, target.into()).await.map_err(|error| error.to_string())?;

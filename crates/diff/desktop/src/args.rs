@@ -1,9 +1,9 @@
-use clankerdiff_core::{DiffScope, ParseDiffScopeError};
+use clankerdiff_core::{BaseSelection, DiffScope, ParseDiffScopeError};
 use std::{ffi::OsString, path::PathBuf};
 use thiserror::Error;
 
 /// Desktop command-line usage text.
-pub const USAGE: &str = "Usage: clankerdiff-desktop [OPTIONS] [REPOSITORY]\n\nOptions:\n      --connect <URL>  Connect to a remote WebSocket backend instead of a local repository\n  -s, --scope <SCOPE>  Initial scope: unstaged, staged, or both [default: both]\n      --unstaged       Show unstaged changes\n      --staged         Show staged changes\n      --both           Show all working-tree changes\n      --commits        Start on the branch's oldest commit\n  -h, --help           Print help";
+pub const USAGE: &str = "Usage: clankerdiff-desktop [OPTIONS] [REPOSITORY]\n\nOptions:\n      --connect <URL>  Connect to a remote WebSocket backend instead of a local repository\n  -s, --scope <SCOPE>  Initial scope: unstaged, staged, or both [default: both]\n      --unstaged       Show unstaged changes\n      --staged         Show staged changes\n      --both           Show all working-tree changes\n      --commits        Start on the branch's oldest commit\n      --base <REF>     Review commits since REF instead of the detected base\n  -h, --help           Print help";
 
 /// Arguments accepted by the desktop host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,12 +13,19 @@ pub struct CliArgs {
     /// Initial Git diff scope.
     pub scope: DiffScope,
     pub commits: bool,
+    pub base: BaseSelection,
     pub connect: Option<String>,
 }
 
 impl Default for CliArgs {
     fn default() -> Self {
-        Self { repository: PathBuf::from("."), scope: DiffScope::Both, commits: false, connect: None }
+        Self {
+            repository: PathBuf::from("."),
+            scope: DiffScope::Both,
+            commits: false,
+            base: BaseSelection::Auto,
+            connect: None,
+        }
     }
 }
 
@@ -42,6 +49,7 @@ impl CliArgs {
         let mut repository = None;
         let mut scope = DiffScope::Both;
         let mut commits = false;
+        let mut base = BaseSelection::Auto;
         let mut connect = None;
         while let Some(argument) = arguments.next() {
             let text = argument.to_string_lossy();
@@ -51,6 +59,13 @@ impl CliArgs {
                 "--staged" => scope = DiffScope::Staged,
                 "--both" => scope = DiffScope::Both,
                 "--commits" => commits = true,
+                "--base" => {
+                    let value = arguments.next().ok_or(ArgsError::MissingBase)?;
+                    base = BaseSelection::Ref(value.into_string().map_err(|_| ArgsError::MissingBase)?);
+                }
+                value if value.starts_with("--base=") => {
+                    base = BaseSelection::Ref(value["--base=".len()..].to_owned());
+                }
                 "--connect" => {
                     let value = arguments.next().ok_or(ArgsError::MissingConnect)?;
                     connect = Some(value.into_string().map_err(|_| ArgsError::InvalidConnect)?);
@@ -83,7 +98,7 @@ impl CliArgs {
             Some(repository) => repository,
             None => std::env::current_dir().map_err(ArgsError::CurrentDirectory)?,
         };
-        Ok(Self { repository, scope, commits, connect })
+        Ok(Self { repository, scope, commits, base, connect })
     }
 }
 
@@ -94,6 +109,8 @@ pub enum ArgsError {
     Help,
     #[error("--scope requires unstaged, staged, or both")]
     MissingScope,
+    #[error("--base requires a UTF-8 branch, ref or commit")]
+    MissingBase,
     #[error("--connect requires a WebSocket URL")]
     MissingConnect,
     #[error("--connect requires a UTF-8 ws:// or wss:// URL")]
@@ -133,6 +150,16 @@ mod tests {
         let error =
             CliArgs::parse_from(["--no-watch", "."].map(OsString::from)).expect_err("watching is always enabled");
         assert!(matches!(error, ArgsError::UnknownOption(_)));
+    }
+
+    #[test]
+    fn parses_a_pinned_base() {
+        let args =
+            CliArgs::parse_from(["--base", "origin/main", "."].map(OsString::from)).expect("arguments should parse");
+        assert_eq!(args.base, BaseSelection::Ref("origin/main".to_owned()));
+        let args = CliArgs::parse_from(["--base=main"].map(OsString::from)).expect("arguments should parse");
+        assert_eq!(args.base, BaseSelection::Ref("main".to_owned()));
+        assert!(matches!(CliArgs::parse_from(["--base"].map(OsString::from)), Err(ArgsError::MissingBase)));
     }
 
     #[test]

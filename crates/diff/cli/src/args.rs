@@ -35,6 +35,9 @@ pub struct ServeArgs {
     pub stdio: bool,
     #[arg(long, value_enum, default_value_t)]
     pub format: OutputFormat,
+    /// Review commits since this branch, ref or commit instead of the detected base.
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
 }
 
 #[derive(Debug, Clone, ClapArgs)]
@@ -51,6 +54,9 @@ pub struct ConnectArgs {
     pub ui: Ui,
     #[arg(short, long, default_value = "both")]
     pub scope: DiffScope,
+    /// Review commits since this branch, ref or commit instead of the server's base.
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, ClapArgs)]
@@ -120,6 +126,10 @@ pub struct ReviewArgs {
 
     #[arg(long)]
     pub commits: bool,
+
+    /// Review commits since this branch, ref or commit instead of the detected base.
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
 
     /// User interface used for the review.
     ///

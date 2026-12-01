@@ -1,6 +1,6 @@
 //! Native Rouge shell for reviewing changes in a local Git repository.
 
-use clankerdiff_client::{DiffClient, DiffReviewEvent};
+use clankerdiff_client::{ClientError, DiffClient, DiffReviewEvent};
 use clankerdiff_desktop::{
     args::{ArgsError, CliArgs, USAGE},
     run, run_client_review,
@@ -25,7 +25,14 @@ fn main() -> ExitCode {
 
     let runtime = tokio::runtime::Runtime::new().expect("failed to start the async runtime");
     let client = args.connect.as_deref().map(|url| {
-        runtime.block_on(DiffClient::connect(url, args.scope.into())).unwrap_or_else(|error| {
+        let connect = async {
+            let client = DiffClient::connect(url, args.scope.into()).await?;
+            if args.base.pinned().is_some() {
+                client.set_base(args.base.clone()).await?;
+            }
+            Ok::<_, ClientError>(client)
+        };
+        runtime.block_on(connect).unwrap_or_else(|error| {
             eprintln!("error: {error}");
             std::process::exit(1);
         })
