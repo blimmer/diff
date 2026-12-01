@@ -10,6 +10,6 @@ publish = false
 clankerdiff-core = { path = "../../crates/diff/core", features = ["test-support"] }
 clankerdiff-rouge = { path = "../../crates/diff/rouge" }
 clankerdiff-ui-core = { path = "../../crates/ui/core" }
-rouge-core = "0.8.0"
-rouge-widgets = "0.8.0"
-rouge-reactive = "0.8.0"
+rouge-core = "0.9.1"
+rouge-widgets = "0.9.1"
+rouge-reactive = "0.9.1"
