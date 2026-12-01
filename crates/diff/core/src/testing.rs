@@ -1,7 +1,8 @@
 use crate::{
-    CommitId, CommitStack, CommitSummary, DefinitionTarget, DiffDocument, DiffSide, FileDiff, FileStatus, Hunk,
-    LookupAnswer, LookupStatus, PatchLine, RepoPath, RepoPathError, Resolution, ReviewTarget, SourceDocument,
-    SourceLocation, SourcePath, SourceResult, SourceUnavailable, StageState, TargetLocation,
+    BaseCandidate, BaseSelection, CommitId, CommitStack, CommitSummary, DefinitionTarget, DiffDocument, DiffSide,
+    FileDiff, FileStatus, Hunk, LookupAnswer, LookupStatus, PatchLine, RepoPath, RepoPathError, Resolution,
+    ReviewTarget, SourceDocument, SourceLocation, SourcePath, SourceResult, SourceUnavailable, StageState,
+    TargetLocation,
 };
 use std::sync::Arc;
 
@@ -35,6 +36,20 @@ impl DocumentBuilder {
     }
 
     #[must_use]
+    pub fn stale_review() -> Self {
+        let mut doc = Self::new().commits_since("3f2a9c1").commit("Merged upstream").commit("Agent work").changed(
+            "src/lib.rs",
+            "old\n",
+            "new\n",
+        );
+        doc.stack().candidates =
+            [("origin/main", 1, true, false), ("agent/old", 2, false, false), ("agent/task", 0, false, true)]
+                .map(|(name, commits, default, head)| BaseCandidate { name: name.into(), commits, default, head })
+                .into();
+        doc
+    }
+
+    #[must_use]
     pub fn repo_root(mut self, repo_root: impl Into<String>) -> Self {
         self.repo_root = repo_root.into();
         self
@@ -48,8 +63,22 @@ impl DocumentBuilder {
 
     #[must_use]
     pub fn commits_since(mut self, base_ref: &str) -> Self {
-        let stack = self.commits.get_or_insert_with(|| CommitStack { base_ref: String::new(), commits: Vec::new() });
-        base_ref.clone_into(&mut stack.base_ref);
+        base_ref.clone_into(&mut self.stack().base_ref);
+        self
+    }
+
+    #[must_use]
+    pub fn pinned_to(mut self, name: &str) -> Self {
+        self.stack().base = BaseSelection::Ref(name.to_owned());
+        name.clone_into(&mut self.stack().base_ref);
+        self.stack().missing_pin = false;
+        self
+    }
+
+    #[must_use]
+    pub fn missing_pin(mut self, name: &str) -> Self {
+        self.stack().base = BaseSelection::Ref(name.to_owned());
+        self.stack().missing_pin = true;
         self
     }
 
@@ -60,8 +89,7 @@ impl DocumentBuilder {
 
     #[must_use]
     pub fn commit_with(mut self, subject: &str, customize: impl FnOnce(CommitSummary) -> CommitSummary) -> Self {
-        let stack =
-            self.commits.get_or_insert_with(|| CommitStack { base_ref: "origin/main".to_owned(), commits: Vec::new() });
+        let stack = self.stack();
         stack.commits.push(customize(CommitSummary {
             id: commit_id(stack.commits.len() + 1),
             subject: subject.to_owned(),
@@ -278,6 +306,10 @@ impl DocumentBuilder {
             commits: self.commits.map(Arc::new),
             files,
         })
+    }
+
+    fn stack(&mut self) -> &mut CommitStack {
+        self.commits.get_or_insert_with(|| CommitStack { base_ref: "origin/main".to_owned(), ..CommitStack::default() })
     }
 }
 

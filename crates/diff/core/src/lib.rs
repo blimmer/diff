@@ -1,4 +1,5 @@
 pub mod anchor;
+pub mod base_picker;
 pub mod commands;
 pub mod commit_picker;
 pub mod content;
@@ -17,6 +18,7 @@ pub mod toolbar;
 pub mod testing;
 
 pub use anchor::LineAnchor;
+pub use base_picker::{BaseOption, base_options};
 pub use clankerdiff_fingerprint::{Fingerprint, FingerprintError, join_lines};
 pub use commands::{CommandContext, DiffReviewCommand, FocusPane, InteractionPhase, ReviewCapabilities, ReviewCommand};
 pub use commit_picker::{CommitPage, CommitPicker, format_age};
@@ -32,11 +34,11 @@ pub use keymap::{
 };
 pub use models as model;
 pub use models::{
-    CommitId, CommitKind, CommitStack, CommitSummary, CommitTitle, DefinitionRequest, DefinitionTarget, DiffDocument,
-    DiffScope, DiffSide, FileDiff, FileStatus, Hunk, LineStat, Lookup, LookupAnswer, LookupFailure, LookupReply,
-    LookupRequest, LookupStatus, LookupUnavailable, ModeChange, PageKind, PageLabel, PatchLine, PatchLineKind,
-    RepoPath, Resolution, ReviewTarget, SourcePath, StageState, TargetLocation, UNCOMMITTED_CHANGES,
-    commit_description,
+    BaseCandidate, BaseHealth, BaseSelection, CommitId, CommitKind, CommitStack, CommitSummary, CommitTitle,
+    DefinitionRequest, DefinitionTarget, DiffDocument, DiffScope, DiffSide, FileDiff, FileStatus, Hunk, LineStat,
+    Lookup, LookupAnswer, LookupFailure, LookupReply, LookupRequest, LookupStatus, LookupUnavailable, ModeChange,
+    PageKind, PageLabel, PatchLine, PatchLineKind, RepoPath, Resolution, ReviewTarget, SourcePath, StageState,
+    TargetLocation, UNCOMMITTED_CHANGES, commit_description,
 };
 pub use parser::{
     GitStatusEntry, UntrackedFile, parse_detached_git_diff, parse_git_diff, parse_git_diff_with_path_mapper,
@@ -53,4 +55,4 @@ pub use review::{
     format_review,
 };
 pub use session::{CommentDraft, FilesMode, RevealAmount, ReviewSession};
-pub use toolbar::{ControlKind, Toolbar, ToolbarControl, default_key_label, tooltip};
+pub use toolbar::{ControlKind, Toolbar, ToolbarBase, ToolbarControl, default_key_label, tooltip};

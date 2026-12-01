@@ -11,6 +11,7 @@ mod lookup;
 mod patch_derivation;
 mod patch_line;
 mod repo_path;
+mod review_base;
 mod review_target;
 
 pub use commit_message::{CommitKind, CommitTitle, commit_description};
@@ -26,4 +27,5 @@ pub use lookup::{
 };
 pub use patch_line::{PatchLine, PatchLineKind};
 pub use repo_path::RepoPath;
+pub use review_base::{BaseCandidate, BaseHealth, BaseSelection};
 pub use review_target::{CommitId, PageKind, PageLabel, ReviewTarget, UNCOMMITTED_CHANGES};

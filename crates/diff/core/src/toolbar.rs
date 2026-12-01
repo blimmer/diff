@@ -1,6 +1,6 @@
 use crate::{
-    CommandEntry, DiffReviewCommand, DiffScope, FilesMode, LineStat, PageLabel, ReviewSession, TargetLocation,
-    ViewMode, command_entry,
+    BaseHealth, CommandEntry, DiffReviewCommand, DiffScope, FilesMode, LineStat, PageLabel, ReviewSession,
+    TargetLocation, ViewMode, command_entry,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +12,7 @@ pub enum ControlKind {
     PreviousCommit,
     NextCommit,
     ChooseCommit,
+    ChooseBase,
     Scope(DiffScope),
     Layout(ViewMode),
 }
@@ -24,10 +25,19 @@ pub struct ToolbarControl {
     pub selected: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolbarBase {
+    pub label: String,
+    pub pinned: bool,
+    pub health: BaseHealth,
+    pub control: ToolbarControl,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Toolbar {
     pub files: Vec<ToolbarControl>,
     pub history: Vec<ToolbarControl>,
+    pub base: Option<ToolbarBase>,
     pub stepper: Vec<ToolbarControl>,
     pub page: Option<PageLabel>,
     pub scopes: Vec<ToolbarControl>,
@@ -77,6 +87,21 @@ impl Toolbar {
             ];
             toolbar.stat = has_files.then(|| document.line_stat());
         }
+        toolbar.base = session.commits().map(|stack| {
+            let health = stack.base_health();
+            let label = stack.base.pinned().unwrap_or(&stack.base_ref);
+            let text = match health {
+                BaseHealth::Missing => format!("Base {label} not found, showing {}", stack.base_ref),
+                BaseHealth::Stale => "Choose review base (behind the default branch)".to_owned(),
+                BaseHealth::Ok => "Choose review base".to_owned(),
+            };
+            ToolbarBase {
+                label: label.to_owned(),
+                pinned: stack.base.pinned().is_some(),
+                health,
+                control: control(ControlKind::ChooseBase, DiffReviewCommand::OpenBasePicker, &text, false),
+            }
+        });
         toolbar.page = session.page_label().filter(PageLabel::is_paged);
         if toolbar.page.is_some() {
             toolbar.stepper = vec![

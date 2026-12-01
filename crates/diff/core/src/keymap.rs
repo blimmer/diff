@@ -274,6 +274,7 @@ static DIFF_COMMANDS: &[CommandEntry] = &[
     entry(C::StepTarget(-1), "Older commit", Navigation, &[letter('[', Any)]),
     entry(C::StepTarget(1), "Newer commit", Navigation, &[letter(']', Any)]),
     entry(C::OpenCommitPicker, "Choose commit", Navigation, &[letter('p', Any)]),
+    entry(C::OpenBasePicker, "Choose review base", Navigation, &[letter('B', Any)]),
     entry(C::GoToPage(0), "First commit", Navigation, &[]),
     entry(C::GoToPage(usize::MAX), "Uncommitted changes", Navigation, &[]),
     entry(C::SetScope(DiffScope::Unstaged), "Show unstaged changes", Navigation, &[]),

@@ -1,4 +1,4 @@
-use crate::{DiffScope, DiffSide, FilesMode, RepositoryAction, RevealAmount, TargetLocation, ViewMode};
+use crate::{BaseSelection, DiffScope, DiffSide, FilesMode, RepositoryAction, RevealAmount, TargetLocation, ViewMode};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +17,7 @@ pub enum InteractionPhase {
     Help,
     ThemePicker,
     CommitPicker,
+    BasePicker,
     RepositoryPrompt,
 }
 
@@ -142,7 +143,9 @@ pub enum DiffReviewCommand {
     StepTarget(isize),
     GoToPage(usize),
     OpenCommitPicker,
-    MoveCommitPicker(isize),
+    OpenBasePicker,
+    MovePicker(isize),
+    SetBase(BaseSelection),
     Refresh,
     ToggleStage,
     StageAll,
@@ -193,21 +196,23 @@ impl DiffReviewCommand {
             return command.enabled(context);
         }
         let paging = context.capabilities.scope && !context.repository_pending;
-        if context.phase == InteractionPhase::CommitPicker {
-            return match self {
-                Self::MoveCommitPicker(_) => true,
-                Self::GoToPage(_) => paging,
+        if context.phase != InteractionPhase::Browse {
+            return match (context.phase, self) {
+                (InteractionPhase::CommitPicker | InteractionPhase::BasePicker, Self::MovePicker(_)) => true,
+                (InteractionPhase::CommitPicker, Self::GoToPage(_))
+                | (InteractionPhase::BasePicker, Self::SetBase(_)) => paging,
                 _ => false,
             };
         }
-        if context.phase != InteractionPhase::Browse {
-            return false;
-        }
         let capability = match self {
-            Self::SetScope(_) | Self::CycleScope | Self::StepTarget(_) | Self::GoToPage(_) | Self::OpenCommitPicker => {
-                paging
-            }
-            Self::MoveCommitPicker(_) => false,
+            Self::SetScope(_)
+            | Self::CycleScope
+            | Self::StepTarget(_)
+            | Self::GoToPage(_)
+            | Self::OpenCommitPicker
+            | Self::OpenBasePicker
+            | Self::SetBase(_) => paging,
+            Self::MovePicker(_) => false,
             Self::Refresh => context.capabilities.refresh && !context.repository_pending,
             Self::ToggleStage
             | Self::StageAll
@@ -232,6 +237,8 @@ impl DiffReviewCommand {
                         | Self::StepTarget(_)
                         | Self::GoToPage(_)
                         | Self::OpenCommitPicker
+                        | Self::OpenBasePicker
+                        | Self::SetBase(_)
                         | Self::Refresh
                 ))
     }

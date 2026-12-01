@@ -193,7 +193,7 @@ impl ReviewSession {
             return false;
         }
         match command {
-            DiffReviewCommand::OpenCommitPicker => self.commits().is_some(),
+            DiffReviewCommand::OpenCommitPicker | DiffReviewCommand::OpenBasePicker => self.commits().is_some(),
             DiffReviewCommand::StepTarget(delta) => self.stepped_target(*delta).is_some(),
             DiffReviewCommand::GoToPage(index) => self.page_target(*index).is_some(),
             DiffReviewCommand::NavigateBack => self.back_location().is_some(),
@@ -213,6 +213,7 @@ impl ReviewSession {
             DiffReviewCommand::CycleScope => ReviewTarget::WorkingTree(self.scope.next()),
             DiffReviewCommand::StepTarget(delta) => self.stepped_target(*delta)?,
             DiffReviewCommand::GoToPage(index) => self.page_target(*index)?,
+            DiffReviewCommand::SetBase(base) => return Some(DiffReviewEvent::SetBase(base.clone())),
             _ => return None,
         };
         Some(DiffReviewEvent::SetTarget(target))

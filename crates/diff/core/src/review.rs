@@ -1,8 +1,8 @@
 //! Structured review comments, reconciliation, and agent-facing output.
 
 use crate::{
-    CommitId, CommitStack, DiffDocument, DiffSide, FileStatus, Fingerprint, LineAnchor, Lookup, PatchLineKind,
-    RepoPath, ReviewTarget,
+    BaseSelection, CommitId, CommitStack, DiffDocument, DiffSide, FileStatus, Fingerprint, LineAnchor, Lookup,
+    PatchLineKind, RepoPath, ReviewTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -321,11 +321,19 @@ pub enum RepositoryAction {
 pub enum DiffReviewEvent {
     RepositoryAction(RepositoryAction),
     SetTarget(ReviewTarget),
+    SetBase(BaseSelection),
     Refresh,
     SubmitReview(ReviewSubmission),
     CopyFormattedReview(String),
     Cancel,
     Lookup(Lookup),
+}
+
+impl DiffReviewEvent {
+    #[must_use]
+    pub const fn is_repository_request(&self) -> bool {
+        matches!(self, Self::RepositoryAction(_) | Self::SetTarget(_) | Self::SetBase(_) | Self::Refresh)
+    }
 }
 
 #[cfg(test)]

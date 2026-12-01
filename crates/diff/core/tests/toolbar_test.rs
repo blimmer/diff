@@ -1,7 +1,7 @@
 #![cfg(feature = "test-support")]
 
 use clankerdiff_core::{
-    ControlKind, DiffScope, ReviewSession, Toolbar, ToolbarControl, default_key_label,
+    BaseHealth, ControlKind, DiffReviewCommand, DiffScope, ReviewSession, Toolbar, ToolbarControl, default_key_label,
     testing::{DocumentBuilder, commit_id, location},
 };
 use std::error::Error;
@@ -74,4 +74,25 @@ fn kinds(controls: &[ToolbarControl]) -> Vec<ControlKind> {
 
 fn tooltips(controls: &[ToolbarControl]) -> Vec<&str> {
     controls.iter().map(|control| control.tooltip.as_str()).collect()
+}
+
+#[test]
+fn the_review_base_shows_where_the_stack_starts_and_flags_problems() {
+    let session = ReviewSession::new(DocumentBuilder::new().changed("a.rs", "old\n", "new\n").build());
+    assert_eq!(Toolbar::new(&session, Some(false), false, default_key_label).base, None);
+
+    let auto = DocumentBuilder::stale_review();
+    let session = ReviewSession::new(auto.clone().build());
+    let toolbar = Toolbar::new(&session, Some(false), false, default_key_label);
+    let base = toolbar.base.expect("a stack has a base");
+    assert_eq!((base.label.as_str(), base.pinned, base.health), ("3f2a9c1", false, BaseHealth::Stale));
+    assert_eq!(base.control.kind, ControlKind::ChooseBase);
+    assert_eq!(base.control.command, DiffReviewCommand::OpenBasePicker);
+    assert_eq!(base.control.tooltip, "Choose review base (behind the default branch) (B)");
+
+    let missing = auto.missing_pin("deleted").build();
+    let session = ReviewSession::new(missing);
+    let base = Toolbar::new(&session, Some(false), false, |_| None).base.expect("a stack has a base");
+    assert_eq!((base.label.as_str(), base.pinned, base.health), ("deleted", true, BaseHealth::Missing));
+    assert_eq!(base.control.tooltip, "Base deleted not found, showing 3f2a9c1");
 }

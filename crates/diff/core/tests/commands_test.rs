@@ -1,6 +1,6 @@
 use clankerdiff_core::{
-    CommandContext, DiffReviewCommand, DiffScope, FocusPane, InteractionPhase, RepositoryAction, ReviewCapabilities,
-    ReviewCommand,
+    BaseSelection, CommandContext, DiffReviewCommand, DiffScope, FocusPane, InteractionPhase, RepositoryAction,
+    ReviewCapabilities, ReviewCommand,
 };
 
 #[test]
@@ -84,21 +84,22 @@ fn unavailable_navigation_and_themes_do_not_disable_document_commands() {
 }
 
 #[test]
-fn the_commit_picker_needs_paging_and_owns_the_keyboard_while_open() {
+fn pickers_need_paging_and_own_the_keyboard_while_open() {
+    use DiffReviewCommand as C;
     let browse = CommandContext::default();
-    assert!(DiffReviewCommand::OpenCommitPicker.enabled(&browse));
-    assert!(DiffReviewCommand::GoToPage(0).enabled(&browse));
-    assert!(!DiffReviewCommand::MoveCommitPicker(1).enabled(&browse));
-    assert!(!DiffReviewCommand::OpenCommitPicker.enabled(&CommandContext { repository_pending: true, ..browse }));
-
-    let open = CommandContext { phase: InteractionPhase::CommitPicker, ..browse };
-    for command in [DiffReviewCommand::MoveCommitPicker(1), DiffReviewCommand::GoToPage(2)] {
-        assert!(command.enabled(&open));
+    let move_by = C::MovePicker(1);
+    for (phase, open, choose) in [
+        (InteractionPhase::CommitPicker, C::OpenCommitPicker, C::GoToPage(0)),
+        (InteractionPhase::BasePicker, C::OpenBasePicker, C::SetBase(BaseSelection::Auto)),
+    ] {
+        assert!(open.enabled(&browse) && choose.enabled(&browse) && !move_by.enabled(&browse));
+        assert!(!open.enabled(&CommandContext { repository_pending: true, ..browse }));
+        let active = CommandContext { phase, ..browse };
+        assert!(move_by.enabled(&active) && choose.enabled(&active) && ReviewCommand::Cancel.enabled(&active));
+        for blocked in [C::OpenCommitPicker, C::OpenBasePicker, C::StepTarget(1), C::StageAll] {
+            assert!(!blocked.enabled(&active));
+        }
+        assert!(!choose.enabled(&CommandContext { repository_pending: true, ..active }));
+        assert!(!choose.enabled(&CommandContext { capabilities: ReviewCapabilities::NONE, ..active }));
     }
-    for command in [DiffReviewCommand::OpenCommitPicker, DiffReviewCommand::StepTarget(1), DiffReviewCommand::StageAll]
-    {
-        assert!(!command.enabled(&open));
-    }
-    assert!(ReviewCommand::Cancel.enabled(&open));
-    assert!(!DiffReviewCommand::GoToPage(0).enabled(&CommandContext { repository_pending: true, ..open }));
 }

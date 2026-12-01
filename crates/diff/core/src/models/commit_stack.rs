@@ -1,4 +1,4 @@
-use super::{CommitId, DiffScope, ReviewTarget};
+use super::{BaseCandidate, BaseHealth, BaseSelection, CommitId, DiffScope, ReviewTarget};
 use serde::{Deserialize, Serialize};
 use std::{iter::Sum, ops::AddAssign};
 
@@ -39,13 +39,36 @@ pub struct CommitSummary {
     pub committed_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitStack {
     pub base_ref: String,
+    #[serde(default)]
+    pub base: BaseSelection,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing_pin: bool,
     pub commits: Vec<CommitSummary>,
+    #[serde(default)]
+    pub omitted_commits: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<BaseCandidate>,
 }
 
 impl CommitStack {
+    #[must_use]
+    pub fn total_commits(&self) -> usize {
+        self.omitted_commits.saturating_add(self.commits.len())
+    }
+
+    #[must_use]
+    pub fn base_health(&self) -> BaseHealth {
+        let behind = |candidate: &BaseCandidate| candidate.default && candidate.commits < self.total_commits();
+        match self.base.pinned() {
+            Some(_) if self.missing_pin => BaseHealth::Missing,
+            None if self.candidates.iter().any(behind) => BaseHealth::Stale,
+            _ => BaseHealth::Ok,
+        }
+    }
+
     #[must_use]
     pub fn page_count(&self) -> usize {
         self.commits.len() + 1
