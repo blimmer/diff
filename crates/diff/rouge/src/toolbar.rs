@@ -1,13 +1,13 @@
 use crate::{ReviewHandle, ViewerPane, shortcut_label, style};
 use clankerdiff_core::{
-    ControlKind, DiffReviewCommand as C, FilesMode, PageLabel, ReviewCommand, Toolbar, ToolbarControl, ViewMode,
-    tooltip,
+    BaseHealth, ControlKind, DiffReviewCommand as C, FilesMode, PageLabel, ReviewCommand, Toolbar, ToolbarControl,
+    ViewMode, tooltip,
 };
 use rouge_core::{AnyView, Div, Rect, Role, Styled, Theme, View, div, dynamic, px, text, view};
 use rouge_reactive::{memo, signal, use_context};
 use rouge_widgets::{
     ButtonVariant, CODE_FONT, ControlSize, Icon, IconName, InterfaceSize, NoticeTone, Separator, SizeAction, UiStyles,
-    button, icon_button, list_row, muted_text, notification, segment, segmented_control, separator, spinner,
+    button, icon_button, list_row, notification, segment, segmented_control, separator, spinner,
     tokens::{self, HAIRLINE, Space},
 };
 use rouge_widgets::{Hint, popover};
@@ -16,6 +16,7 @@ const COMPACT_TOOLBAR_WIDTH: f32 = 900.0;
 const MIN_SPLIT_TOOLBAR_WIDTH: f32 = 640.0;
 const MAX_STEPPER_WIDTH: f32 = 360.0;
 const MIN_STEPPER_WIDTH: f32 = 160.0;
+const MAX_BASE_LABEL_WIDTH: f32 = 112.0;
 
 #[derive(Clone, PartialEq)]
 struct Model {
@@ -124,12 +125,6 @@ fn bar(handle: &ReviewHandle, model: &Model) -> Div {
             {model.error.clone().map(|error| view! {
                 <div px=Space::X2 pb=Space::X2><notification message=error tone=NoticeTone::Error/></div>
             })}
-            {model.flags.pending.then(|| view! {
-                <div test_id="repository-pending" px=Space::X3 pb=Space::X2 flex row items_center gap=Space::X2>
-                    {spinner()}
-                    <muted_text>"Updating repository…"</muted_text>
-                </div>
-            })}
         </div>
     }
 }
@@ -185,6 +180,7 @@ fn leading(handle: &ReviewHandle, model: &Model) -> Div {
 }
 
 fn review_target(handle: &ReviewHandle, model: &Model) -> Option<Div> {
+    let base = base(handle, model);
     let stepper = stepper(handle, model);
     let scopes = (!model.toolbar.scopes.is_empty()).then(|| {
         let segments = model.toolbar.scopes.iter().filter_map(|item| {
@@ -198,16 +194,52 @@ fn review_target(handle: &ReviewHandle, model: &Model) -> Option<Div> {
         });
         view! { <segmented_control test_id="scopes">{..segments}</segmented_control> }
     });
-    if stepper.is_none() && scopes.is_none() {
+    if base.is_none() && stepper.is_none() && scopes.is_none() {
         return None;
     }
     let both = stepper.is_some() && scopes.is_some();
     Some(view! {
         <div test_id="review-target" flex_grow=0.0 flex_shrink=1.0 min_w=0.0 overflow_hidden h=tokens::ROW_HEIGHT flex
              row items_center gap=Space::X1>
+            {base}
             {stepper}
             {both.then(divider)}
             {scopes}
+        </div>
+    })
+}
+
+fn base(handle: &ReviewHandle, model: &Model) -> Option<Div> {
+    let base = model.toolbar.base.as_ref()?;
+    let theme = Theme::current();
+    let missing = base.health == BaseHealth::Missing;
+    let mode = if base.pinned { "pinned" } else { "auto" };
+    let flag = (base.health != BaseHealth::Ok).then(|| {
+        view! {
+            <div test_id="base-flag" flex_none size=6.0 rounded=tokens::Radius::Full
+                 bg={move || { let c = theme.get(); if missing { c.destructive } else { c.warning } }}/>
+        }
+    });
+    let trigger = view! {
+        <list_row test_id="choose-base" min_w=0.0
+                  on_click=run(handle, &base.control)>
+            {Icon::new(IconName::GitBranch, Role::TextMuted).size(tokens::ICON_SIZE_SMALL)}
+            <text small no_wrap muted>"since"</text>
+            <div test_id="base-label" flex_none max_w=MAX_BASE_LABEL_WIDTH overflow_hidden>
+                <text small truncate font=CODE_FONT
+                      color={move || { let c = theme.get(); if missing { c.destructive } else { c.text } }}>
+                    {base.label.clone()}
+                </text>
+            </div>
+            {flag}
+            <div test_id="base-mode" flex_none><text small no_wrap muted>{mode}</text></div>
+            {Icon::new(IconName::ChevronDown, Role::TextMuted).size(tokens::ICON_SIZE_SMALL)}
+        </list_row>
+    };
+    Some(view! {
+        <div test_id="review-base" flex_none h_full px=Space::X1 flex row
+             items_center rounded=tokens::Radius::Control bg=Role::Surface track_bounds=handle.base_anchor()>
+            {trigger.tooltip(base.control.tooltip.clone()).min_w(0.0)}
         </div>
     })
 }
@@ -299,8 +331,10 @@ fn trailing(handle: &ReviewHandle, model: &Model) -> Div {
     });
     let size = toolbar.stat.and_then(|_| size_menu());
     let after_stat = stat.is_some() && (collapse.is_some() || layouts.is_some() || wrap.is_some() || size.is_some());
+    let pending = model.flags.pending.then(|| view! { <div test_id="repository-pending">{spinner()}</div> });
     view! {
         <div flex_none flex row items_center justify_end gap=Space::X1>
+            <div flex_none size=tokens::ICON_SIZE flex items_center justify_center>{pending}</div>
             {stat}
             {after_stat.then(divider)}
             {collapse}
@@ -374,5 +408,6 @@ const fn control_icon(kind: ControlKind) -> (&'static str, IconName) {
         ControlKind::Layout(ViewMode::Unified) => ("layout-unified", IconName::Rows2),
         ControlKind::Layout(ViewMode::Split) => ("layout-split", IconName::Columns2),
         ControlKind::ChooseCommit | ControlKind::Scope(_) => ("choose-commit", IconName::GitCommit),
+        ControlKind::ChooseBase => ("choose-base", IconName::GitBranch),
     }
 }

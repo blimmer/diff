@@ -1,6 +1,6 @@
 use super::{ReviewController, ReviewHandle, ReviewOutput};
 use crate::theme::{ThemePickerEvent, theme_picker, theme_picker_overlay};
-use crate::{commits::commit_picker, palette::help_picker};
+use crate::{bases::base_picker, commits::commit_picker, palette::help_picker};
 use clankerdiff_core::{DiffReviewCommand, FileStatus, InteractionPhase, RepoPath, RepositoryAction, ReviewCommand};
 use clankerdiff_ui_core::ThemeChoice;
 use rouge_core::{AnyView, Key, Modifiers, View, div, editable, text, view};
@@ -14,6 +14,7 @@ pub(super) enum OverlayKind {
     Draft,
     Help,
     Commits,
+    Bases,
     Themes,
     Commit,
     Discard,
@@ -22,6 +23,7 @@ pub(super) enum OverlayKind {
 pub(super) enum Overlay {
     Help,
     Commits,
+    Bases,
     Themes,
     Commit,
     Discard { path: RepoPath, status: FileStatus },
@@ -32,6 +34,7 @@ impl Overlay {
         match self {
             Self::Help => InteractionPhase::Help,
             Self::Commits => InteractionPhase::CommitPicker,
+            Self::Bases => InteractionPhase::BasePicker,
             Self::Themes => InteractionPhase::ThemePicker,
             Self::Commit | Self::Discard { .. } => InteractionPhase::RepositoryPrompt,
         }
@@ -62,6 +65,7 @@ impl ReviewController {
         match &self.overlay {
             Some(Overlay::Help) => OverlayKind::Help,
             Some(Overlay::Commits) => OverlayKind::Commits,
+            Some(Overlay::Bases) => OverlayKind::Bases,
             Some(Overlay::Themes) => OverlayKind::Themes,
             Some(Overlay::Commit) => OverlayKind::Commit,
             Some(Overlay::Discard { .. }) => OverlayKind::Discard,
@@ -134,15 +138,14 @@ pub(super) fn view(handle: &ReviewHandle, kind: OverlayKind) -> AnyView {
             view! { <backdrop test_id="command-palette-backdrop" align_top on_dismiss=cancel>{palette}</backdrop> }
                 .into_any()
         }
-        OverlayKind::Commits => {
-            let (picker, commits) = commit_picker(&handle);
+        OverlayKind::Commits | OverlayKind::Bases => {
+            let ((picker, content), anchor, id) = if kind == OverlayKind::Bases {
+                (base_picker(&handle, handle.picker), handle.base_anchor(), "base-picker-backdrop")
+            } else {
+                (commit_picker(&handle), handle.commit_anchor(), "commit-picker-backdrop")
+            };
             handle.picker.set(Some(picker));
-            view! {
-                <backdrop test_id="commit-picker-backdrop" anchor_below=handle.commit_anchor() on_dismiss=cancel>
-                    {commits}
-                </backdrop>
-            }
-            .into_any()
+            view! { <backdrop test_id=id anchor_below=anchor on_dismiss=cancel>{content}</backdrop> }.into_any()
         }
         OverlayKind::Themes => {
             let original = handle.theme.get_untracked();

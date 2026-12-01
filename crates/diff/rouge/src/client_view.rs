@@ -2,7 +2,7 @@ use crate::{DiffViewerOptions, ReviewController, ReviewHandle, ReviewOutput, dif
 use clankerdiff_client::{ClientState, ConnectionState};
 use clankerdiff_core::{DiffDocument, DiffReviewCommand, LookupReply, RepoPath};
 use clankerdiff_ui_core::ReviewTheme;
-use rouge_core::{Styled, Theme, View, div, dynamic, show, view};
+use rouge_core::{Color, Styled, Theme, View, div, dynamic, show, view};
 use rouge_reactive::{Signal, Stored, batch, signal, stored};
 use rouge_widgets::{IconName, empty_state};
 use std::sync::Arc;
@@ -78,7 +78,7 @@ impl DiffClientView {
         let handle = self.review;
         let theme = handle.theme();
         view! {
-            <div flex col size_full>
+            <div flex col size_full bg={move || theme.with(|theme| Color::from(theme.ui.canvas))}>
                 <show when={move || state.get().is_none()}>{diff_view(handle)}</show>
                 <dynamic>{
                     state.get().map(|(failed, detail)| {

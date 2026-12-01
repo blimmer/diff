@@ -57,7 +57,8 @@ impl ReviewController {
         let target_changed = self.session.target() != &document.target;
         if target_changed {
             self.cancel_overlay();
-        } else if matches!(self.overlay, Some(Overlay::Commits)) && self.session.commits() != document.commits.as_ref()
+        } else if matches!(self.overlay, Some(Overlay::Commits | Overlay::Bases))
+            && self.session.commits() != document.commits.as_ref()
         {
             self.overlay = None;
         }
@@ -177,8 +178,8 @@ impl ReviewController {
             C::NextDefinition => return self.cycle_definition(),
             C::CloseDefinition => return self.close_definition(),
             C::JumpTo(_) | C::NavigateBack | C::NavigateForward => return self.navigate(command),
-            C::SetScope(_) | C::CycleScope | C::StepTarget(_) | C::GoToPage(_) => {
-                if matches!(self.overlay, Some(Overlay::Commits)) {
+            C::SetScope(_) | C::CycleScope | C::StepTarget(_) | C::GoToPage(_) | C::SetBase(_) => {
+                if matches!(self.overlay, Some(Overlay::Commits | Overlay::Bases)) {
                     self.overlay = None;
                 }
                 if let Some(event) = self.session.target_event(&command) {
@@ -188,7 +189,8 @@ impl ReviewController {
                 }
             }
             C::OpenCommitPicker => self.overlay = Some(Overlay::Commits),
-            C::MoveCommitPicker(delta) | C::Review(R::MoveTheme(delta)) => {
+            C::OpenBasePicker => self.overlay = Some(Overlay::Bases),
+            C::MovePicker(delta) | C::Review(R::MoveTheme(delta)) => {
                 self.effects.push(Effect::Picker(PickerCommand::Move(delta)));
             }
             C::Refresh => self.emit(DiffViewerEvent::Refresh),

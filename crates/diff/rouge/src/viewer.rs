@@ -186,6 +186,7 @@ impl ReviewController {
             viewport: stored(None),
             picker: stored(None),
             commit_anchor: signal(Rect::ZERO),
+            base_anchor: signal(Rect::ZERO),
             selection: read.select(Self::selection),
             status: read.select(Self::status),
             projection: read.select(|state| state.session.projection_revision()),
@@ -265,10 +266,7 @@ impl ReviewController {
     }
 
     fn emit(&mut self, event: DiffViewerEvent) {
-        if matches!(
-            event,
-            DiffViewerEvent::RepositoryAction(_) | DiffViewerEvent::SetTarget(_) | DiffViewerEvent::Refresh
-        ) {
+        if event.is_repository_request() {
             self.repository_pending = true;
             self.repository_error = None;
         }
@@ -304,6 +302,7 @@ pub struct ReviewHandle {
     viewport: Stored<Option<Viewport>>,
     picker: Stored<Option<SearchPickerHandle>>,
     commit_anchor: Signal<Rect>,
+    base_anchor: Signal<Rect>,
     selection: Memo<Selection>,
     status: Memo<ReviewStatus>,
     projection: Memo<u64>,
@@ -369,6 +368,10 @@ impl ReviewHandle {
 
     pub(crate) const fn commit_anchor(&self) -> Signal<Rect> {
         self.commit_anchor
+    }
+
+    pub(crate) const fn base_anchor(&self) -> Signal<Rect> {
+        self.base_anchor
     }
 
     #[must_use]
