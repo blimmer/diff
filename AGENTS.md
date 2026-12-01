@@ -16,6 +16,8 @@ A crate may depend only on crates in its own domain or a lower one: `util` < `ui
 
 Internal crates are declared once in the root `[workspace.dependencies]`; reference them with `.workspace = true`.
 
+Each crate owns its `version` in its own `Cargo.toml`; don't use `version.workspace = true`. release-plz bumps, tags (`<crate>-v<version>`) and publishes only the crates that changed and the crates that depend on them, and updates the matching `[workspace.dependencies]` versions.
+
 ## Generated configuration
 
 [framer](https://github.com/jcarver989/framer) generates the repository's configuration from `.framer/src/main.rs`: the toolchain pin, rustfmt, clippy and nextest config, the tool pins and standard tasks in `mise.toml`, the workspace members, package settings, lints, profiles, Rouge versions and internal crate paths in `Cargo.toml`, the CI and release-plz workflows, Dependabot configuration, `dist-workspace.toml`, and the marked blocks in `.gitignore`. Generated files and blocks say so in a header; `.framer/manifest.json` lists the TOML keys Framer owns. Add project-specific tasks directly to `mise.toml`. Change `.framer/src/main.rs` and run `mise run framer` rather than editing them; `mise run framer-check` fails when they drift. `.framer/` depends on the `framer` and `framer-presets` crates from crates.io; CI runs `mise run framer-check`.
