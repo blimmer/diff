@@ -1,7 +1,7 @@
 [package]
 name = "clankerdiff-core"
 description = "Renderer-independent diff and code review domain model"
-version = "0.10.8"
+version = "0.10.9"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.9](https://github.com/jcarver989/diff/compare/clankerdiff-remote-v0.10.8...clankerdiff-remote-v0.10.9) - 2026-12-01
+
+### Other
+
+- *(release)* version crates independently
+
 ## [0.8.2](https://github.com/jcarver989/diff/compare/clankerdiff-remote-v0.8.1...clankerdiff-remote-v0.8.2) - 2026-10-31
 
 ### Added

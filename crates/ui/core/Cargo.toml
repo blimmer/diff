@@ -1,7 +1,7 @@
 [package]
 name = "clankerdiff-ui-core"
 description = "Renderer-neutral themes, palettes and picker behavior for Diff and sibling apps"
-version = "0.10.8"
+version = "0.10.9"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

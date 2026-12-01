@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.9](https://github.com/jcarver989/diff/compare/clankerdiff-server-v0.10.8...clankerdiff-server-v0.10.9) - 2026-12-01
+
+### Added
+
+- *(protocol)* support shared review bases in live sessions
+
+### Other
+
+- *(release)* version crates independently
+
 ## [0.9.0](https://github.com/jcarver989/diff/compare/clankerdiff-server-v0.8.3...clankerdiff-server-v0.9.0) - 2026-11-03
 
 ### Other

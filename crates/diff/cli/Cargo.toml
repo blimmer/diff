@@ -2,7 +2,7 @@
 name = "clankerdiff-cli"
 publish = false
 description = "Agent-driven code review CLI for Diff"
-version = "0.10.8"
+version = "0.10.9"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.9](https://github.com/jcarver989/diff/compare/clankerdiff-core-v0.10.8...clankerdiff-core-v0.10.9) - 2026-12-01
+
+### Added
+
+- *(core)* model review base selection and picker commands
+
+### Other
+
+- *(release)* version crates independently
+
 ## [0.10.5](https://github.com/jcarver989/diff/compare/clankerdiff-core-v0.10.4...clankerdiff-core-v0.10.5) - 2026-11-25
 
 ### Other

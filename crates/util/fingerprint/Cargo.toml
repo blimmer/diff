@@ -1,7 +1,7 @@
 [package]
 name = "clankerdiff-fingerprint"
 description = "Content fingerprints shared by the Diff crates"
-version = "0.10.8"
+version = "0.10.9"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
