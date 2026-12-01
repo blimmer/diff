@@ -77,6 +77,7 @@ pub fn decode_document_command(json: &str) -> Result<DocumentCommand, WebError> 
 }
 
 pub const TARGET_REQUEST_EVENT: &str = "diff-review-set-target";
+pub const BASE_REQUEST_EVENT: &str = "diff-review-set-base";
 
 /// Decodes a serialized diff document command.
 ///
@@ -545,10 +546,7 @@ mod wasm {
                 }
                 return;
             }
-            if !matches!(
-                event,
-                DiffReviewEvent::Refresh | DiffReviewEvent::SetTarget(_) | DiffReviewEvent::RepositoryAction(_)
-            ) {
+            if !event.is_repository_request() {
                 if let DiffReviewEvent::CopyFormattedReview(text) = &event {
                     copy(text.clone());
                 }
@@ -564,6 +562,7 @@ mod wasm {
                     Some(&serde_json::json!({"request_id": request_id}).to_string()),
                 ),
                 DiffReviewEvent::SetTarget(target) => dispatch_target_request(&target),
+                DiffReviewEvent::SetBase(base) => dispatch_base_request(request_id, &base),
                 DiffReviewEvent::RepositoryAction(action) => dispatch_repository_action(request_id, &action),
                 _ => return,
             };
@@ -706,6 +705,7 @@ mod wasm {
         let result = match event {
             DiffReviewEvent::RepositoryAction(_)
             | DiffReviewEvent::SetTarget(_)
+            | DiffReviewEvent::SetBase(_)
             | DiffReviewEvent::Refresh
             | DiffReviewEvent::Lookup(_) => return,
             DiffReviewEvent::SubmitReview(submission) => dispatch_submission(submission),
@@ -745,6 +745,11 @@ mod wasm {
     fn dispatch_target_request(target: &ReviewTarget) -> Result<(), JsValue> {
         let detail = serde_json::json!({ "target": target }).to_string();
         dispatch_custom_event(super::TARGET_REQUEST_EVENT, Some(&detail))
+    }
+
+    fn dispatch_base_request(request_id: u64, base: &clankerdiff_core::BaseSelection) -> Result<(), JsValue> {
+        let detail = serde_json::json!({ "request_id": request_id, "base": base }).to_string();
+        dispatch_custom_event(super::BASE_REQUEST_EVENT, Some(&detail))
     }
 
     fn dispatch_repository_action(request_id: u64, action: &clankerdiff_core::RepositoryAction) -> Result<(), JsValue> {

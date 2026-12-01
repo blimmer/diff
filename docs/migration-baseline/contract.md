@@ -118,6 +118,7 @@ Command tags follow existing serde, not Rust type names: e.g. `{ "set_view_mode"
 | `diff-review-document-applied` | JSON string: `{revision:number\|null, changed:boolean}` |
 | `diff-review-refresh` | JSON string: `{request_id}` |
 | `diff-review-set-target` | JSON string: `{target: ReviewTarget}` |
+| `diff-review-set-base` | JSON string: `{request_id, base: BaseSelection}` |
 | `diff-review-repository-action` | JSON string: `{request_id, action: RepositoryAction}` |
 | `diff-review-command-result` | JSON string: `{request_id:number\|null, handled:boolean, error:string\|null}` |
 | `diff-review-submit` | JSON string: domain `ReviewSubmission`, including structured comments and formatted feedback |
