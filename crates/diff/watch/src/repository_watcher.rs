@@ -3,8 +3,8 @@ use crate::{
     file_watcher::{FileWatcher, NotifyFileWatcher, worktree_walk},
     filter::should_refresh,
 };
-use clankerdiff_core::{CommitStack, DiffDocument, RepoPath, ReviewTarget};
-use clankerdiff_git::{GitError, GitRepository, ReviewBase};
+use clankerdiff_core::{BaseSelection, CommitStack, DiffDocument, RepoPath, ReviewTarget};
+use clankerdiff_git::{GitError, GitRepository, ReviewStack};
 use ignore::WalkBuilder;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -12,14 +12,15 @@ use tokio::{
     task::{JoinHandle, spawn_blocking},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchOptions {
     pub debounce: Duration,
+    pub base: BaseSelection,
 }
 
 impl Default for WatchOptions {
     fn default() -> Self {
-        Self { debounce: Duration::from_millis(150) }
+        Self { debounce: Duration::from_millis(150), base: BaseSelection::Auto }
     }
 }
 
@@ -39,6 +40,10 @@ pub enum RepositoryRequest {
     },
     SetTarget {
         target: ReviewTarget,
+        result_tx: oneshot::Sender<Result<(), Arc<GitError>>>,
+    },
+    SetBase {
+        selection: BaseSelection,
         result_tx: oneshot::Sender<Result<(), Arc<GitError>>>,
     },
 }
@@ -115,21 +120,24 @@ impl RepositoryHandle {
         &self,
         target: impl Into<ReviewTarget>,
     ) -> Result<watch::Receiver<RepositoryState>, RepositoryHandleError> {
-        let (result_tx, result_rx) = oneshot::channel();
-        self.request_tx
-            .send(RepositoryRequest::Subscribe { target: target.into(), result_tx })
-            .await
-            .map_err(|_| RepositoryHandleError::Stopped)?;
-        result_rx.await.map_err(|_| RepositoryHandleError::Stopped)?.map_err(RepositoryHandleError::Git)
+        self.request(|result_tx| RepositoryRequest::Subscribe { target: target.into(), result_tx }).await
+    }
+
+    pub async fn set_base(&self, selection: BaseSelection) -> Result<(), RepositoryHandleError> {
+        self.request(|result_tx| RepositoryRequest::SetBase { selection, result_tx }).await
     }
 
     pub async fn refresh(&self, target: impl Into<ReviewTarget>) -> Result<(), RepositoryHandleError> {
-        let (result_tx, result_rx) = oneshot::channel();
-        self.request_tx
-            .send(RepositoryRequest::RefreshTarget { target: target.into(), result_tx })
-            .await
-            .map_err(|_| RepositoryHandleError::Stopped)?;
-        result_rx.await.map_err(|_| RepositoryHandleError::Stopped)?.map_err(RepositoryHandleError::Git)
+        self.request(|result_tx| RepositoryRequest::RefreshTarget { target: target.into(), result_tx }).await
+    }
+
+    async fn request<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<T, Arc<GitError>>>) -> RepositoryRequest,
+    ) -> Result<T, RepositoryHandleError> {
+        let (tx, rx) = oneshot::channel();
+        self.request_tx.send(make(tx)).await.map_err(|_| RepositoryHandleError::Stopped)?;
+        rx.await.map_err(|_| RepositoryHandleError::Stopped)?.map_err(RepositoryHandleError::Git)
     }
 }
 
@@ -148,13 +156,13 @@ impl RepositoryWatcher {
     ) -> Result<Self, WatchError> {
         let target = target.into();
         let watcher = Self::create_file_watcher(&repository, options.debounce).await?;
-        let base = repository.review_base(None).await?;
-        let commits = commit_stack(&repository, base.as_ref()).await?;
+        let mut stack = ReviewStack::new(repository.clone());
+        let commits = stack.update(Some(options.base)).await?;
         let loaded = load(&repository, &target, commits, true).await?;
         let (request_tx, request_rx) = mpsc::channel(64);
         let (state_tx, state_rx) = watch::channel(RepositoryState::new(loaded));
         let actor =
-            RepositoryActor { repository, watcher, target, base, request_rx, state_tx, subscriptions: HashMap::new() };
+            RepositoryActor { repository, watcher, target, stack, request_rx, state_tx, subscriptions: HashMap::new() };
         Ok(Self { request_tx, state_rx, task: tokio::spawn(actor.run()) })
     }
 
@@ -210,7 +218,7 @@ struct RepositoryActor {
     repository: GitRepository,
     watcher: NotifyFileWatcher,
     target: ReviewTarget,
-    base: Option<ReviewBase>,
+    stack: ReviewStack,
     request_rx: mpsc::Receiver<RepositoryRequest>,
     state_tx: watch::Sender<RepositoryState>,
     subscriptions: HashMap<ReviewTarget, watch::Sender<RepositoryState>>,
@@ -233,6 +241,9 @@ impl RepositoryActor {
                     Some(RepositoryRequest::RefreshTarget { target, result_tx }) => {
                         let _ = result_tx.send(self.refresh_target(&target, true).await);
                     }
+                    Some(RepositoryRequest::SetBase { selection, result_tx }) => {
+                        let _ = result_tx.send(self.update_commits(Some(selection)).await.map(drop));
+                    }
                     Some(RepositoryRequest::Subscribe { target, result_tx }) => {
                         let _ = result_tx.send(self.subscribe(target).await);
                     }
@@ -253,7 +264,7 @@ impl RepositoryActor {
         if let Some(state) = self.subscriptions.get(&target) {
             return Ok(state.subscribe());
         }
-        let commits = self.commits().await?;
+        let commits = self.update_commits(None).await?;
         let loaded = load(&self.repository, &target, commits, true).await.map_err(Arc::new)?;
         let (state, receiver) = watch::channel(RepositoryState::new(loaded));
         self.subscriptions.insert(target, state);
@@ -261,8 +272,7 @@ impl RepositoryActor {
     }
 
     async fn refresh_active(&mut self) {
-        self.subscriptions.retain(|_, state| state.receiver_count() > 0);
-        let commits = self.commits().await;
+        let commits = self.update_commits(None).await;
         let targets = self
             .subscriptions
             .keys()
@@ -277,34 +287,23 @@ impl RepositoryActor {
     }
 
     async fn refresh_target(&mut self, target: &ReviewTarget, retry: bool) -> Result<(), Arc<GitError>> {
-        let commits = self.commits().await;
+        let commits = self.update_commits(None).await;
         self.reload(target, &commits, retry).await
     }
 
-    async fn commits(&mut self) -> Commits {
-        let result = async {
-            let base = self.repository.review_base(self.base.clone()).await?;
-            let commits = commit_stack(&self.repository, base.as_ref()).await?;
-            self.base = base;
-            Ok(commits)
-        }
-        .await
-        .map_err(Arc::new);
-        if let Ok(commits) = &result {
-            self.publish_commits(commits.as_ref());
-        }
-        result
-    }
-
-    fn publish_commits(&self, commits: Option<&Arc<CommitStack>>) {
+    async fn update_commits(&mut self, request: Option<BaseSelection>) -> Commits {
+        self.subscriptions.retain(|_, state| state.receiver_count() > 0);
+        let all_targets = request.is_some();
+        let commits = self.stack.update(request).await?;
         let pages = self
             .subscriptions
             .iter()
             .chain([(&self.target, &self.state_tx)])
-            .filter(|(target, _)| target.commit().is_some());
+            .filter(|(target, _)| all_targets || target.commit().is_some());
         for (_, state) in pages {
-            state.send_if_modified(|current| current.replace_commits(commits));
+            state.send_if_modified(|current| current.replace_commits(commits.as_ref()));
         }
+        Ok(commits)
     }
 
     async fn reload(&self, target: &ReviewTarget, commits: &Commits, retry: bool) -> Result<(), Arc<GitError>> {
@@ -314,10 +313,10 @@ impl RepositoryActor {
         };
         let outcome = result.as_ref().map(|_| ()).map_err(Arc::clone);
         if *target == self.target {
-            self.state_tx.send_if_modified(|state| state.apply(clone_result(&result)));
+            self.state_tx.send_if_modified(|state| state.apply(result.clone()));
         }
         if let Some(state) = self.subscriptions.get(target) {
-            state.send_if_modified(|current| current.apply(clone_result(&result)));
+            state.send_if_modified(|current| current.apply(result));
         }
         outcome
     }
@@ -325,16 +324,6 @@ impl RepositoryActor {
 
 type Loaded = (DiffDocument, Vec<RepoPath>);
 type Commits = Result<Option<Arc<CommitStack>>, Arc<GitError>>;
-
-async fn commit_stack(
-    repository: &GitRepository,
-    base: Option<&ReviewBase>,
-) -> Result<Option<Arc<CommitStack>>, GitError> {
-    let Some(base) = base else {
-        return Ok(None);
-    };
-    Ok(repository.commit_stack(base).await?.map(Arc::new))
-}
 
 async fn load(
     repository: &GitRepository,
@@ -353,8 +342,4 @@ async fn load(
     };
     let (snapshot, files) = tokio::join!(snapshot, repository.worktree_files());
     Ok((DiffDocument { commits, ..snapshot? }, files?))
-}
-
-fn clone_result(result: &Result<Loaded, Arc<GitError>>) -> Result<Loaded, Arc<GitError>> {
-    result.clone()
 }

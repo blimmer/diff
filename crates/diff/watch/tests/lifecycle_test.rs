@@ -11,7 +11,7 @@ async fn explicit_refresh_and_joined_shutdown() -> Result<(), Box<dyn Error>> {
     let watcher = RepositoryWatcher::spawn(
         repo.repository().await,
         DiffScope::Both,
-        WatchOptions { debounce: Duration::from_secs(60) },
+        WatchOptions { debounce: Duration::from_secs(60), ..WatchOptions::default() },
     )
     .await?;
 

@@ -5,7 +5,7 @@ mod test_result;
 #[path = "support/wait.rs"]
 mod wait;
 
-use clankerdiff_core::{DiffDocument, DiffScope, RepoPath, RepositoryAction, StageState};
+use clankerdiff_core::{BaseSelection, DiffDocument, DiffScope, RepoPath, RepositoryAction, StageState};
 use clankerdiff_git::testing::{RepoFixture, RepoFixtureBuilder};
 use clankerdiff_watch::{RepositoryRequest, RepositoryState, RepositoryWatcher, WatchOptions};
 use repository_watcher_assertions::{assert_snapshot_unchanged, healthy, wait_for_snapshot};
@@ -384,8 +384,32 @@ async fn commits_made_after_the_session_starts_on_the_default_branch_are_listed(
     Ok(())
 }
 
+#[tokio::test]
+async fn choosing_auto_again_redetects_the_default_without_reloading_files() -> TestResult {
+    let repo = RepoFixtureBuilder::new().file("a", "original").committed().build();
+    let watcher = RepositoryWatcher::spawn(
+        repo.repository().await,
+        DiffScope::Both,
+        WatchOptions { debounce: Duration::from_secs(60), ..WatchOptions::default() },
+    )
+    .await?;
+    let handle = watcher.handle();
+    repo.commit_file("a", "new", "On main");
+    handle.refresh(DiffScope::Both).await?;
+    let before = healthy(&watcher.state_rx.borrow())?;
+    assert_eq!(before.commits.as_ref().ok_or("anchored stack")?.commits.len(), 1);
+    repo.write("a", "unobserved edit");
+    handle.set_base(BaseSelection::Auto).await?;
+    let after = healthy(&watcher.state_rx.borrow())?;
+    assert_eq!(after.commits.as_ref().ok_or("redetected stack")?.commits, []);
+    assert_eq!(before.files, after.files);
+    handle.refresh(DiffScope::Both).await?;
+    assert_ne!(healthy(&watcher.state_rx.borrow())?.files, before.files);
+    Ok(())
+}
+
 fn options() -> WatchOptions {
-    WatchOptions { debounce: Duration::from_millis(50) }
+    WatchOptions { debounce: Duration::from_millis(50), ..WatchOptions::default() }
 }
 
 async fn watcher(repo: &RepoFixture) -> TestResult<RepositoryWatcher> {
