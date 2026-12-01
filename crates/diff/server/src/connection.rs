@@ -161,14 +161,15 @@ fn start(context: &Context, current_target: ReviewTarget, command: ClientCommand
                 }
             }))
         }
-        ClientCommand::Refresh => {
+        ClientCommand::SetBase(_) | ClientCommand::Refresh => {
             let watcher = context.watcher.clone();
             Ok(Box::pin(async move {
-                CommandResult {
-                    result: watcher.refresh(current_target).await.map_err(watcher_error),
-                    state: None,
-                    completion: None,
-                }
+                let result = if let ClientCommand::SetBase(selection) = command {
+                    watcher.set_base(selection).await
+                } else {
+                    watcher.refresh(current_target).await
+                };
+                CommandResult { result: result.map_err(watcher_error), state: None, completion: None }
             }))
         }
         ClientCommand::Apply(action) => {

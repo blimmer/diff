@@ -1,6 +1,6 @@
 use clankerdiff_core::{
-    DefinitionRequest, DiffDocument, DiffScope, Fingerprint, LookupAnswer, LookupRequest, RepositoryAction, Resolution,
-    Review, ReviewTarget, SourceUnavailable, StageState,
+    BaseSelection, DefinitionRequest, DiffDocument, DiffScope, Fingerprint, LookupAnswer, LookupRequest,
+    RepositoryAction, Resolution, Review, ReviewTarget, SourceUnavailable, StageState,
     testing::{DocumentBuilder, ResolutionBuilder, commit_id, external, location, source},
 };
 use clankerdiff_protocol::{
@@ -15,6 +15,8 @@ fn commands_and_events_round_trip() -> Result<(), Box<dyn Error>> {
     for message in [
         ClientCommand::Initialize { protocol_version: LIVE_PROTOCOL_VERSION, target: DiffScope::Staged.into() },
         ClientCommand::SetTarget(DiffScope::Unstaged.into()),
+        ClientCommand::SetBase(BaseSelection::Auto),
+        ClientCommand::SetBase(BaseSelection::Ref("main".to_owned())),
         ClientCommand::SetTarget(commit_id(1).into()),
         ClientCommand::Apply(RepositoryAction::Commit { message: "🦀\n".to_owned() }),
         ClientCommand::Refresh,
@@ -110,7 +112,7 @@ fn a_target_change_alone_reuses_every_file() -> Result<(), Box<dyn Error>> {
 fn commit_stacks_travel_with_documents() -> Result<(), Box<dyn Error>> {
     let mut sent = SentDocument::default();
     let mut cache = DocumentReplica::default();
-    let document = DocumentBuilder::new().commit("First").target(commit_id(1)).changed("a", "old", "new").build();
+    let document = DocumentBuilder::stale_review().missing_pin("deleted").target(commit_id(1)).build();
     let message = ServerMessage::Document(sent.encode(&document)).encode()?;
     let Event::Document(received) = cache.decode_event(&message)? else {
         return Err("expected document event".into());
@@ -215,7 +217,7 @@ fn document_updates_reuse_unchanged_files() -> Result<(), Box<dyn Error>> {
     let received = cache.apply(&second)?;
     assert_eq!(received.target, ReviewTarget::WorkingTree(DiffScope::Staged));
     assert_eq!(received.files.len(), 2);
-    assert_eq!(LIVE_PROTOCOL_VERSION, 4);
+    assert_eq!(LIVE_PROTOCOL_VERSION, 5);
     Ok(())
 }
 

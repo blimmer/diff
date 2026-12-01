@@ -1,6 +1,6 @@
 use crate::{
-    ClientError, ClientOptions, ClientState, ConnectionState, DiffReviewEvent, Lookup, LookupAnswer, LookupReply,
-    LookupRequest, ReconnectPolicy, RemoteError, RepositoryAction, ReviewTarget, platform,
+    BaseSelection, ClientError, ClientOptions, ClientState, ConnectionState, DiffReviewEvent, Lookup, LookupAnswer,
+    LookupReply, LookupRequest, ReconnectPolicy, RemoteError, RepositoryAction, ReviewTarget, platform,
     protocol::{
         client::{ClientCommand, LocalClientTransport},
         server::ServerEvent,
@@ -147,6 +147,10 @@ impl DiffClient {
         self.request(ClientCommand::SetTarget(target.into())).await
     }
 
+    pub async fn set_base(&self, base: BaseSelection) -> Result<(), ClientError> {
+        self.request(ClientCommand::SetBase(base)).await
+    }
+
     pub async fn apply(&self, action: RepositoryAction) -> Result<(), ClientError> {
         self.request(ClientCommand::Apply(action)).await
     }
@@ -180,6 +184,7 @@ impl DiffClient {
         let request = match event {
             DiffReviewEvent::RepositoryAction(action) => ClientCommand::Apply(action),
             DiffReviewEvent::SetTarget(target) => ClientCommand::SetTarget(target),
+            DiffReviewEvent::SetBase(base) => ClientCommand::SetBase(base),
             DiffReviewEvent::Refresh => ClientCommand::Refresh,
             DiffReviewEvent::SubmitReview(submission) => ClientCommand::Submit(submission),
             DiffReviewEvent::Cancel => ClientCommand::Cancel,

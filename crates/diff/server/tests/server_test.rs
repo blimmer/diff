@@ -10,9 +10,9 @@ use clankerdiff_client::{
         shared::{Event, LIVE_PROTOCOL_VERSION},
     },
 };
-use clankerdiff_core::Review;
+use clankerdiff_core::{BaseSelection, Review};
 use clankerdiff_git::testing::RepoFixtureBuilder;
-use clankerdiff_server::ReviewCompletion;
+use clankerdiff_server::{ReviewCompletion, ServerOptions};
 #[cfg(feature = "websocket")]
 use std::sync::Arc;
 use std::{
@@ -21,6 +21,37 @@ use std::{
 };
 use support::{TestServer, WAIT, message_transports, wait_for_text};
 use tokio::time::timeout;
+
+#[tokio::test]
+async fn clients_share_a_pinned_review_base_and_unknown_refs_are_rejected() -> Result<(), Box<dyn Error>> {
+    let repo = RepoFixtureBuilder::new().file("a", "old\n").committed().build();
+    repo.branch_with_commits("older", &["Older work"]);
+    repo.branch_with_commits("feature", &["Feature work"]);
+    let options = ServerOptions::with_base(BaseSelection::Ref("older".to_owned()));
+    let fixture = TestServer::open_with(repo, options).await?;
+    let a = fixture.client().await?;
+    let b = fixture.client().await?;
+    b.set_target(DiffScope::Staged).await?;
+    assert_eq!(subjects(&a), ["Feature work"]);
+
+    a.handle(DiffReviewEvent::SetBase(BaseSelection::Ref("main".to_owned()))).await?;
+    let pinned = |state: &clankerdiff_client::ClientState| {
+        state
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.commits.as_ref())
+            .is_some_and(|stack| stack.base_ref == "main")
+    };
+    b.subscribe().wait_until(WAIT, pinned).await?;
+    assert_eq!(subjects(&b), ["Older work", "Feature work"]);
+    assert_eq!(b.state().snapshot.as_ref().ok_or("snapshot")?.target, DiffScope::Staged.into());
+    assert_eq!(a.state().snapshot.as_ref().ok_or("snapshot")?.target, DiffScope::Both.into());
+
+    let error = a.set_base(BaseSelection::Ref("missing".to_owned())).await;
+    assert!(matches!(error, Err(ClientError::Remote(remote)) if remote.code == RemoteErrorCode::Watcher));
+    assert_eq!(subjects(&a), ["Older work", "Feature work"]);
+    Ok(())
+}
 
 #[tokio::test]
 async fn local_clients_have_independent_scopes_and_observe_actions() -> Result<(), Box<dyn Error>> {
@@ -264,4 +295,10 @@ async fn wait_for(state: &mut ClientSubscription, scope: DiffScope, files: usize
         })
         .await?;
     Ok(())
+}
+
+fn subjects(client: &DiffClient) -> Vec<String> {
+    let state = client.state();
+    let commits = state.snapshot.as_ref().and_then(|snapshot| snapshot.commits.as_ref());
+    commits.map_or_default(|stack| stack.commits.iter().map(|commit| commit.subject.clone()).collect())
 }

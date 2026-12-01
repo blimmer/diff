@@ -1,11 +1,12 @@
 use crate::shared::{ProtocolError, decode_json, encode_json};
-use clankerdiff_core::{LookupRequest, RepositoryAction, ReviewSubmission, ReviewTarget};
+use clankerdiff_core::{BaseSelection, LookupRequest, RepositoryAction, ReviewSubmission, ReviewTarget};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ClientCommand {
     Initialize { protocol_version: u32, target: ReviewTarget },
     SetTarget(ReviewTarget),
+    SetBase(BaseSelection),
     Apply(RepositoryAction),
     Refresh,
     Submit(ReviewSubmission),

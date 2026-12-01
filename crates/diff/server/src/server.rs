@@ -4,7 +4,7 @@ use crate::{
     connection,
     transport::{Encoded, ServerMessageTransport, Transport},
 };
-use clankerdiff_core::{DiffScope, ReviewSubmission, ReviewTarget};
+use clankerdiff_core::{BaseSelection, DiffScope, ReviewSubmission, ReviewTarget};
 use clankerdiff_git::{GitError, GitRepository};
 use clankerdiff_protocol::{
     client::{LocalClientMessageTransport, LocalClientTransport},
@@ -37,7 +37,7 @@ pub enum ReviewCompletion {
     Cancelled { target: ReviewTarget },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServerOptions {
     pub watch: WatchOptions,
     pub lookup_timeout: Duration,
@@ -46,6 +46,13 @@ pub struct ServerOptions {
 impl Default for ServerOptions {
     fn default() -> Self {
         Self { watch: WatchOptions::default(), lookup_timeout: DEFAULT_LOOKUP_TIMEOUT }
+    }
+}
+
+impl ServerOptions {
+    #[must_use]
+    pub fn with_base(base: BaseSelection) -> Self {
+        Self { watch: WatchOptions { base, ..WatchOptions::default() }, ..Self::default() }
     }
 }
 
