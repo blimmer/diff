@@ -26,8 +26,8 @@ clankerdiff-core = { version = "0.10.9", path = "crates/diff/core" }
 clankerdiff-protocol = { version = "0.10.9", path = "crates/diff/protocol" }
 clankerdiff-client = { version = "0.10.9", path = "crates/diff/client", default-features = false }
 clankerdiff-git = { version = "0.10.9", path = "crates/diff/git" }
-clankerdiff-watch = { version = "0.10.9", path = "crates/diff/watch" }
-clankerdiff-server = { version = "0.10.9", path = "crates/diff/server" }
+clankerdiff-watch = { version = "0.10.10", path = "crates/diff/watch" }
+clankerdiff-server = { version = "0.10.10", path = "crates/diff/server" }
 clankerdiff-markdown = { version = "0.10.9", path = "crates/diff/markdown" }
 clankerdiff-symbols = { version = "0.10.9", path = "crates/diff/symbols" }
 clankerdiff-ratatui = { version = "0.10.9", path = "crates/diff/ratatui" }

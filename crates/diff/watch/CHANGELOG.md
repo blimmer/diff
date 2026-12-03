@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.10](https://github.com/jcarver989/diff/compare/clankerdiff-watch-v0.10.9...clankerdiff-watch-v0.10.10) - 2026-12-03
+
+### Fixed
+
+- *(watch)* keep serving requests after file notifications stop
+- *(watch)* preserve file watches across directory churn
+
 ## [0.10.9](https://github.com/jcarver989/diff/compare/clankerdiff-watch-v0.10.8...clankerdiff-watch-v0.10.9) - 2026-12-01
 
 ### Added
