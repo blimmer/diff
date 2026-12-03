@@ -1,12 +1,13 @@
 use super::FileWatcher;
 use ignore::WalkBuilder;
 use notify::{
-    Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+    ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
     event::{CreateKind, Flag, ModifyKind, RenameMode},
 };
 use std::{
     collections::BTreeSet,
     future::Future,
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -98,9 +99,11 @@ impl Watches {
         Ok(Self { walks, events_tx, watcher })
     }
 
-    fn rebuild(mut self) -> Result<Self, FileWatchError> {
-        self.watcher = watch_all(&self.walks, &self.events_tx)?;
-        Ok(self)
+    fn rebuild(mut self) -> Self {
+        if let Ok(watcher) = watch_all(&self.walks, &self.events_tx) {
+            self.watcher = watcher;
+        }
+        self
     }
 }
 
@@ -117,15 +120,35 @@ fn watch_all(
     })
     .map_err(FileWatchError::Create)?;
     for entry in walks.iter().flat_map(WalkBuilder::build) {
-        let entry = entry?;
-        if entry.depth() == 0 || entry.file_type().is_some_and(|kind| kind.is_dir()) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error)
+                if error.depth().is_some_and(|depth| depth > 0) && error.io_error().is_some_and(is_unavailable) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let root = entry.depth() == 0;
+        if root || entry.file_type().is_some_and(|kind| kind.is_dir()) {
             let path = entry.into_path();
-            watcher
-                .watch(&path, RecursiveMode::NonRecursive)
-                .map_err(|source| FileWatchError::Watch { path, source })?;
+            if let Err(source) = watcher.watch(&path, RecursiveMode::NonRecursive) {
+                let unavailable = match &source.kind {
+                    ErrorKind::PathNotFound => true,
+                    ErrorKind::Io(error) => is_unavailable(error),
+                    _ => false,
+                };
+                if root || !unavailable {
+                    return Err(FileWatchError::Watch { path, source });
+                }
+            }
         }
     }
     Ok(watcher)
+}
+
+fn is_unavailable(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied)
 }
 
 #[derive(Default)]
@@ -191,10 +214,8 @@ async fn process_events<T>(
             }
         }
         if batch.rescan || batch.rewatch {
-            watches = match spawn_blocking(move || watches.rebuild()).await {
-                Ok(Ok(watches)) => watches,
-                _ => return,
-            };
+            let Ok(rebuilt) = spawn_blocking(move || watches.rebuild()).await else { return };
+            watches = rebuilt;
         }
         if batch.rescan || (!batch.paths.is_empty() && filter(batch.paths.into_iter().collect()).await) {
             let _ = tx.try_send(());

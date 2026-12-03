@@ -11,12 +11,25 @@ mod wait;
 #[path = "../support/test_result.rs"]
 mod test_result;
 
-use clankerdiff_watch::file_watcher::NotifyFileWatcher;
+use clankerdiff_watch::file_watcher::{FileWatchError, NotifyFileWatcher};
 use file_watcher_assertions::{assert_invalidated, assert_no_invalidation, wait_for_path};
-use std::{fs, future::pending, time::Duration};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    fs,
+    future::pending,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use temp_dir_builder::TempDirBuilder;
 use test_result::TestResult;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{
+        mpsc::{self, UnboundedReceiver},
+        oneshot,
+    },
+    time::{interval, sleep},
+};
 use wait::wait_for;
 
 #[tokio::test]
@@ -121,16 +134,61 @@ async fn directories_moved_into_the_tree_are_watched() -> TestResult {
     let outside = TempDirBuilder::new().entries([("moved/file.txt", "original")]).build()?;
     let directory = TempDirBuilder::new().build()?;
     let root = directory.path().canonicalize()?;
-    let (observed, mut batches) = mpsc::unbounded_channel();
-    let mut watcher = NotifyFileWatcher::new([root.clone()], Duration::from_millis(50), move |paths| {
-        assert!(observed.send(paths).is_ok(), "batch receiver must remain open");
-        async { false }
-    })?;
+    let (mut watcher, mut batches) = observe_paths([root.clone()])?;
     fs::rename(outside.path().join("moved"), root.join("moved"))?;
     wait_for_path(&mut batches, &root.join("moved")).await;
     fs::write(root.join("moved/file.txt"), "changed")?;
     wait_for_path(&mut batches, &root.join("moved/file.txt")).await;
     assert_no_invalidation(&mut watcher).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn directories_vanishing_while_rewatching_do_not_stop_the_watcher() -> TestResult {
+    let directory = TempDirBuilder::new()
+        .entries([("watched", "")])
+        .entries((0..50).map(|index| (format!("outside/{index}/nested"), "")))
+        .build()?;
+    let root = directory.path().join("watched").canonicalize()?;
+    let outside = directory.path().join("outside");
+    let inside = root.join("transient");
+    let (_watcher, mut batches) = observe_paths([root.clone()])?;
+    for _ in 0..20 {
+        fs::rename(&outside, &inside)?;
+        sleep(Duration::from_millis(10)).await;
+        fs::rename(&inside, &outside)?;
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_new_directory_watched(&root, &mut batches).await
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_directories_do_not_stop_the_watcher() -> TestResult {
+    let directory = TempDirBuilder::new().entries([("locked", "")]).build()?;
+    let root = directory.path().canonicalize()?;
+    let (_watcher, mut batches) = observe_paths([root.clone()])?;
+    let locked = root.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
+    assert_new_directory_watched(&root, &mut batches).await?;
+    fs::remove_dir(locked)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_root_rejects_new_watches_but_preserves_existing_ones() -> TestResult {
+    let directory = TempDirBuilder::new().entries([("keep/nested", ""), ("remove", "")]).build()?;
+    let root = directory.path().canonicalize()?;
+    let roots = [root.join("keep"), root.join("remove")];
+    let (_watcher, mut batches) = observe_paths(roots.clone())?;
+    fs::remove_dir(&roots[1])?;
+    assert!(observe_paths(roots.clone()).is_err());
+    let new = roots[0].join("new");
+    fs::create_dir(&new)?;
+    wait_for_path(&mut batches, &new).await;
+    let file = roots[0].join("nested/file.txt");
+    fs::write(&file, "changed")?;
+    wait_for_path(&mut batches, &file).await;
     Ok(())
 }
 
@@ -154,4 +212,30 @@ async fn dropping_watcher_cancels_the_callers_in_flight_filter() -> TestResult {
     drop(watcher);
     assert!(wait_for("filter cancellation", cancelled).await.is_err());
     Ok(())
+}
+
+fn observe_paths(
+    roots: impl IntoIterator<Item = PathBuf>,
+) -> Result<(NotifyFileWatcher, UnboundedReceiver<Vec<PathBuf>>), FileWatchError> {
+    let (observed, batches) = mpsc::unbounded_channel();
+    let watcher = NotifyFileWatcher::new(roots, Duration::from_millis(50), move |paths| {
+        let _ = observed.send(paths);
+        async { false }
+    })?;
+    Ok((watcher, batches))
+}
+
+async fn assert_new_directory_watched(root: &Path, batches: &mut UnboundedReceiver<Vec<PathBuf>>) -> TestResult {
+    let directory = root.join("after");
+    fs::create_dir(&directory)?;
+    let file = directory.join("file.txt");
+    let observed = wait_for_path(batches, &file);
+    tokio::pin!(observed);
+    let mut edits = interval(Duration::from_millis(100));
+    loop {
+        tokio::select! {
+            () = &mut observed => return Ok(()),
+            _ = edits.tick() => fs::write(&file, "changed")?,
+        }
+    }
 }
