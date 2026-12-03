@@ -359,6 +359,23 @@ async fn new_nested_directories_and_ignore_changes_are_observed() -> TestResult 
 }
 
 #[tokio::test]
+async fn explicit_refresh_and_shutdown_still_work_after_the_file_watcher_closes() -> TestResult {
+    let repo = RepoFixtureBuilder::new().file("file.txt", "original\n").committed().build();
+    let (watcher, notifications) =
+        RepositoryWatcher::spawn_with_fake_watcher(repo.repository().await, DiffScope::Both, BaseSelection::Auto)
+            .await?;
+    drop(notifications);
+    let mut state = watcher.state_rx.clone();
+    repo.write("file.txt", "refreshed\n");
+    assert_snapshot_unchanged(&mut state).await;
+    wait_for("explicit refresh", watcher.handle().refresh(DiffScope::Both)).await?;
+    let snapshot = wait_for_snapshot(&mut state).await?;
+    assert_eq!(added_lines(&snapshot, "file.txt"), ["refreshed"]);
+    wait_for("shutdown", watcher.shutdown()).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn snapshots_carry_the_commit_stack_and_follow_new_commits() -> TestResult {
     let repo = RepoFixtureBuilder::new().file("file.txt", "original\n").committed().build();
     repo.git(&["checkout", "-b", "feature"]);

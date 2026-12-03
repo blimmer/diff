@@ -1,3 +1,5 @@
+#[cfg(feature = "test-support")]
+use crate::file_watcher::{FakeFileWatcher, FakeFileWatcherHandle};
 use crate::{
     error::WatchError,
     file_watcher::{FileWatcher, NotifyFileWatcher, worktree_walk},
@@ -154,16 +156,33 @@ impl RepositoryWatcher {
         target: impl Into<ReviewTarget>,
         options: WatchOptions,
     ) -> Result<Self, WatchError> {
-        let target = target.into();
         let watcher = Self::create_file_watcher(&repository, options.debounce).await?;
+        Self::start(repository, target.into(), options.base, watcher).await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn spawn_with_fake_watcher(
+        repository: GitRepository,
+        target: impl Into<ReviewTarget>,
+        base: BaseSelection,
+    ) -> Result<(Self, FakeFileWatcherHandle), WatchError> {
+        let (watcher, handle) = FakeFileWatcher::new();
+        Ok((Self::start(repository, target.into(), base, watcher).await?, handle))
+    }
+
+    async fn start(
+        repository: GitRepository,
+        target: ReviewTarget,
+        base: BaseSelection,
+        watcher: impl FileWatcher,
+    ) -> Result<Self, WatchError> {
         let mut stack = ReviewStack::new(repository.clone());
-        let commits = stack.update(Some(options.base)).await?;
+        let commits = stack.update(Some(base)).await?;
         let loaded = load(&repository, &target, commits, true).await?;
         let (request_tx, request_rx) = mpsc::channel(64);
         let (state_tx, state_rx) = watch::channel(RepositoryState::new(loaded));
-        let actor =
-            RepositoryActor { repository, watcher, target, stack, request_rx, state_tx, subscriptions: HashMap::new() };
-        Ok(Self { request_tx, state_rx, task: tokio::spawn(actor.run()) })
+        let actor = RepositoryActor { repository, target, stack, request_rx, state_tx, subscriptions: HashMap::new() };
+        Ok(Self { request_tx, state_rx, task: tokio::spawn(actor.run(watcher)) })
     }
 
     #[must_use]
@@ -216,7 +235,6 @@ impl Drop for RepositoryWatcher {
 
 struct RepositoryActor {
     repository: GitRepository,
-    watcher: NotifyFileWatcher,
     target: ReviewTarget,
     stack: ReviewStack,
     request_rx: mpsc::Receiver<RepositoryRequest>,
@@ -225,7 +243,8 @@ struct RepositoryActor {
 }
 
 impl RepositoryActor {
-    async fn run(mut self) {
+    async fn run(mut self, mut watcher: impl FileWatcher) {
+        let mut watching = true;
         loop {
             tokio::select! {
                 biased;
@@ -249,9 +268,9 @@ impl RepositoryActor {
                     }
                     Some(RepositoryRequest::Shutdown) | None => return,
                 },
-                event = self.watcher.recv() => match event {
+                event = watcher.recv(), if watching => match event {
                     Some(()) => self.refresh_active().await,
-                    None => return,
+                    None => watching = false,
                 },
             }
         }
