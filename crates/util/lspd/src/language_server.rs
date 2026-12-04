@@ -1,4 +1,4 @@
-use crate::daemon::{DaemonError, DaemonResult};
+use crate::daemon::{DaemonError, DaemonResult, SpawnOptions};
 use crate::diagnostics_store::DiagnosticsStore;
 use crate::file_watcher::{WatchBatch, WatchedFiles, elapsed};
 use crate::hooks::{TestHooks, TestPoint};
@@ -24,25 +24,33 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
+use std::env;
+use std::ffi::OsStr;
 use std::hash::{Hash, Hasher};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command as Process};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{Instant, timeout};
 use tokio_util::bytes::{Buf, BytesMut};
 use tokio_util::codec::{Decoder, Encoder, FramedRead, FramedWrite};
 
 const INITIALIZE_REQUEST_ID: i64 = 1;
 const SERVER_STATUS_METHOD: &str = "experimental/serverStatus";
 const REQUEST_RECEIVED_METHOD: &str = "lspd/testing/requestReceived";
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct ServerState {
     pub(crate) initialized: bool,
     pub(crate) ready: bool,
     pub(crate) alive: bool,
+    pub(crate) pid: Option<i32>,
+    pub(crate) diagnostics_mode: DiagnosticsMode,
+    pub(crate) failure: Option<(Instant, String)>,
 }
 
 pub(crate) enum Command {
@@ -57,11 +65,6 @@ pub(crate) enum Command {
 pub(crate) enum Opened {
     Synced { version_before: u64 },
     Missing,
-}
-
-pub(crate) struct Spawned {
-    pub(crate) commands: mpsc::Sender<Command>,
-    pub(crate) pid: Option<i32>,
 }
 
 pub(crate) struct Shared {
@@ -95,11 +98,33 @@ struct LanguageServer {
 pub(crate) fn spawn(
     root: &Path,
     server: &'static ServerSpec,
-    command: &ServerCommand,
+    options: &SpawnOptions,
     shared: Shared,
-) -> DaemonResult<Spawned> {
-    let program = resolve_command(root, &command.command);
-    let mut process = Process::new(&program)
+) -> mpsc::Sender<Command> {
+    let (commands, command_rx) = mpsc::channel(100);
+    let (root, options, state) = (root.to_path_buf(), options.clone(), shared.state.clone());
+    tokio::spawn(async move {
+        match start(&root, server, &options, shared, command_rx).await {
+            Ok(actor) => actor.run(root).await,
+            Err(err) => fail(&state, err.to_string()),
+        }
+    });
+    commands
+}
+
+async fn start(
+    root: &Path,
+    server: &'static ServerSpec,
+    options: &SpawnOptions,
+    shared: Shared,
+    commands: mpsc::Receiver<Command>,
+) -> DaemonResult<LanguageServer> {
+    let (spec, command) = match options.command.clone() {
+        Some(command) => (server, command),
+        None => resolve(root, server, options.search_path.as_deref()).await?,
+    };
+    let program = Path::new(&command.command);
+    let mut process = Process::new(program)
         .current_dir(root)
         .args(&command.args)
         .stdin(Stdio::piped())
@@ -112,20 +137,55 @@ pub(crate) fn spawn(
     let stdin = process.stdin.take().ok_or_else(|| missing("stdin"))?;
     let stdout = process.stdout.take().ok_or_else(|| missing("stdout"))?;
     let pid = process.id().and_then(|id| i32::try_from(id).ok());
-    let (commands, command_rx) = mpsc::channel(100);
-    let actor = LanguageServer {
+    let running = shared.state.send_if_modified(|state| {
+        (state.pid, state.diagnostics_mode) = (pid, spec.diagnostics_mode);
+        state.alive
+    });
+    if !running {
+        return Err(DaemonError::LspSpawnFailed("the session stopped while it was starting".to_owned()));
+    }
+    Ok(LanguageServer {
         process,
         reader: FramedRead::new(stdout, LspCodec),
         writer: FramedWrite::new(stdin, LspCodec),
-        commands: command_rx,
+        commands,
         pending: PendingRequests::starting_at(INITIALIZE_REQUEST_ID + 1),
         documents: HashMap::new(),
         watched: WatchedFiles::new(root),
         server,
         shared,
-    };
-    tokio::spawn(actor.run(root.to_path_buf()));
-    Ok(Spawned { commands, pid })
+    })
+}
+
+async fn resolve(
+    root: &Path,
+    server: &'static ServerSpec,
+    search_path: Option<&OsStr>,
+) -> DaemonResult<(&'static ServerSpec, ServerCommand)> {
+    let search_path = search_path.map_or_else(|| env::var_os("PATH").unwrap_or_default(), OsStr::to_os_string);
+    let mut next = Some(server);
+    while let Some(server) = next {
+        let local = Some(root.join("node_modules/.bin").join(server.name)).filter(|path| path.is_file());
+        let global = env::split_paths(&search_path).map(|dir| dir.join(server.name)).find(|path| path.is_file());
+        for path in local.into_iter().chain(global) {
+            if server.minimum_version.is_none() || major_version(&path).await >= server.minimum_version {
+                return Ok((server, ServerCommand { command: path.display().to_string(), ..server.command() }));
+            }
+        }
+        next = server.fallback;
+    }
+    Err(DaemonError::LspSpawnFailed("found no usable language server in node_modules/.bin or on PATH".to_owned()))
+}
+
+async fn major_version(program: &Path) -> Option<u32> {
+    let output = timeout(VERSION_TIMEOUT, Process::new(program).arg("--version").kill_on_drop(true).output());
+    let output = output.await.ok()?.ok()?;
+    String::from_utf8_lossy(&output.stdout).split_whitespace().find_map(|word| word.split('.').next()?.parse().ok())
+}
+
+fn fail(state: &watch::Sender<ServerState>, failure: String) {
+    tracing::error!(%failure, "Language server failed to start");
+    state.send_modify(|state| (state.alive, state.failure) = (false, Some((Instant::now(), failure))));
 }
 
 impl LanguageServer {
@@ -134,10 +194,10 @@ impl LanguageServer {
             Ok(()) => {
                 self.shared.state.send_modify(|state| state.initialized = true);
                 self.serve().await;
+                self.shared.state.send_modify(|state| state.alive = false);
             }
-            Err(err) => tracing::error!(%err, "Failed to initialize LSP transport"),
+            Err(err) => fail(&self.shared.state, format!("{}: {err}", DaemonError::LspInitializeFailed)),
         }
-        self.shared.state.send_modify(|state| state.alive = false);
         self.pending.fail_all(|| Err(CallError::Closed));
     }
 
@@ -276,7 +336,7 @@ impl LanguageServer {
 
     async fn initialize(&mut self, root: &Path) -> io::Result<()> {
         let root_uri = path_to_uri(root).map_err(|err| io::Error::new(ErrorKind::InvalidInput, err))?;
-        let pull = self.server.diagnostics_mode == DiagnosticsMode::Pull;
+        let pull = self.shared.state.borrow().diagnostics_mode == DiagnosticsMode::Pull;
         let name = root.file_name().and_then(|name| name.to_str()).unwrap_or("workspace");
         let mut workspace = json!({
             "didChangeWatchedFiles": { "dynamicRegistration": true, "relativePatternSupport": false },
@@ -412,15 +472,6 @@ impl LanguageServer {
 
 fn notification<N: Notification>(params: &N::Params) -> Value {
     json!({ "method": N::METHOD, "params": params })
-}
-
-fn resolve_command(root: &Path, command: &str) -> PathBuf {
-    let command = Path::new(command);
-    if command.is_absolute() || command.components().count() > 1 {
-        return command.to_path_buf();
-    }
-    let local = root.join("node_modules").join(".bin").join(command);
-    if local.exists() { local } else { command.to_path_buf() }
 }
 
 #[derive(Deserialize)]

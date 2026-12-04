@@ -7,6 +7,7 @@ use crate::workspace_session::WorkspaceSession;
 use futures::future::join_all;
 use futures::{SinkExt, StreamExt};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{File, create_dir_all, remove_file};
 use std::io;
 use std::os::unix::net::UnixListener as StdUnixListener;
@@ -23,6 +24,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 const LIVENESS_INTERVAL: Duration = Duration::from_secs(10);
 const SESSION_CAPACITY: usize = 16;
+const FAILURE_MEMORY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -34,6 +36,8 @@ pub enum DaemonError {
     LspSpawnFailed(String),
     #[error("Language server failed to complete initialization (it exited or rejected `initialize`)")]
     LspInitializeFailed,
+    #[error("{0}")]
+    LspStartFailed(String),
     #[error("Language server did not answer `initialize` within {}s", .0.as_secs())]
     LspInitializeTimedOut(Duration),
     #[error("Lockfile error: {0}")]
@@ -65,6 +69,7 @@ impl Default for Timeouts {
 pub(crate) struct SpawnOptions {
     pub(crate) timeouts: Timeouts,
     pub(crate) command: Option<ServerCommand>,
+    pub(crate) search_path: Option<OsString>,
     pub(crate) hooks: TestHooks,
 }
 
@@ -144,10 +149,10 @@ fn session(
     key: WorkspaceKey,
     options: &SpawnOptions,
 ) -> DaemonResult<WorkspaceSession> {
-    if let Some(session) = sessions.get(&key).filter(|session| session.is_alive()) {
-        return Ok(session.clone());
+    if let Some(reused) = sessions.get(&key).and_then(|session| session.reuse(FAILURE_MEMORY)) {
+        return reused;
     }
-    let session = WorkspaceSession::spawn(key.root(), key.server(), options)?;
+    let session = WorkspaceSession::spawn(key.root(), key.server(), options);
     sessions.insert(key, session.clone());
     Ok(session)
 }
@@ -226,6 +231,7 @@ pub use entry::run_if_requested;
 mod entry {
     use super::{DaemonError, LspDaemon, SpawnOptions, Timeouts};
     use crate::log_file::LogFile;
+    use crate::protocol::{DEFAULT_REQUEST_TIMEOUT_SECS, REQUEST_TIMEOUT_ENV};
     use clap::Parser;
     use std::path::PathBuf;
     use std::process::ExitCode;
@@ -258,7 +264,7 @@ mod entry {
         #[arg(long, default_value = "300")]
         idle_timeout: u64,
 
-        #[arg(long, env = "CLANKERDIFF_LSPD_REQUEST_TIMEOUT", default_value = "120", value_parser = clap::value_parser!(u64).range(1..))]
+        #[arg(long, env = REQUEST_TIMEOUT_ENV, default_value_t = DEFAULT_REQUEST_TIMEOUT_SECS, value_parser = clap::value_parser!(u64).range(1..))]
         request_timeout: u64,
 
         #[arg(long, default_value = "info")]

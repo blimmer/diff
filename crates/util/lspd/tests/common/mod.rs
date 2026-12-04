@@ -58,6 +58,13 @@ pub(crate) fn cargo_project(name: &str) -> TestWorkspace {
         .file("src/main.rs", "fn main() {}\n")
 }
 
+pub(crate) const TYPESCRIPT_6: &str = "#!/bin/sh\necho 6.0.3\n";
+
+pub(crate) fn fake_binary(version: &str) -> String {
+    let server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/fake_lsp_server.py");
+    format!("#!/bin/sh\n[ \"$1\" = --version ] && echo {version} && exit\nexec python3 '{server}'\n")
+}
+
 pub(crate) fn file_uri(path: &Path) -> Uri {
     path_to_uri(path).expect("Invalid file path")
 }

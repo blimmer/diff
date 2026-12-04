@@ -1,12 +1,11 @@
 use crate::daemon::{DaemonError, DaemonResult, SpawnOptions, Timeouts};
 use crate::diagnostics_store::{DiagnosticsStore, Freshness};
-use crate::file_watcher::is_ignored_directory_name;
+use crate::file_watcher::walk;
 use crate::hooks::{TestHooks, TestPoint};
 use crate::language_catalog::{DiagnosticsMode, ServerSpec};
 use crate::language_server::{self, Command, Opened, ServerState, Shared};
 use crate::protocol::{CallError, LSP_CONTENT_MODIFIED};
 use crate::uri::{path_to_uri, uri_to_path};
-use ignore::WalkBuilder;
 use lsp_types::request::{DocumentDiagnosticRequest, Request};
 use lsp_types::{
     DocumentDiagnosticReport, DocumentDiagnosticReportResult, PublishDiagnosticsParams, TextDocumentIdentifier, Uri,
@@ -20,7 +19,7 @@ use std::time::Duration;
 use tokio::select;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 const LSP_SERVER_CANCELLED: i32 = -32802;
 const TRANSIENT_RETRY_LIMIT: u32 = 3;
@@ -37,18 +36,16 @@ pub(crate) enum Refresh {
 pub(crate) struct WorkspaceSession {
     commands: mpsc::Sender<Command>,
     state: watch::Sender<ServerState>,
-    pid: Option<i32>,
     diagnostics: DiagnosticsStore,
     refresh: mpsc::UnboundedSender<Refresh>,
-    mode: DiagnosticsMode,
     timeouts: Timeouts,
     hooks: TestHooks,
 }
 
 impl WorkspaceSession {
-    pub(crate) fn spawn(root: &Path, server: &'static ServerSpec, options: &SpawnOptions) -> DaemonResult<Self> {
+    pub(crate) fn spawn(root: &Path, server: &'static ServerSpec, options: &SpawnOptions) -> Self {
         let state =
-            watch::Sender::new(ServerState { initialized: false, ready: !server.reports_server_status, alive: true });
+            watch::Sender::new(ServerState { ready: !server.reports_server_status, alive: true, ..Default::default() });
         let diagnostics = DiagnosticsStore::new(options.timeouts.diagnostics_settle);
         let (refresh, refresh_rx) = mpsc::unbounded_channel();
         let shared = Shared {
@@ -57,26 +54,29 @@ impl WorkspaceSession {
             refresh: refresh.clone(),
             hooks: options.hooks.clone(),
         };
-        let command = options.command.clone().unwrap_or_else(|| server.command());
-        let spawned = language_server::spawn(root, server, &command, shared)?;
-        let session = Self {
-            commands: spawned.commands,
-            state,
-            pid: spawned.pid,
-            diagnostics,
-            refresh,
-            mode: server.diagnostics_mode,
-            timeouts: options.timeouts,
-            hooks: options.hooks.clone(),
-        };
+        let commands = language_server::spawn(root, server, options, shared);
+        let session =
+            Self { commands, state, diagnostics, refresh, timeouts: options.timeouts, hooks: options.hooks.clone() };
         tokio::spawn(session.clone().run_refresh(root.to_path_buf(), server, refresh_rx));
-        Ok(session)
+        session
+    }
+
+    pub(crate) fn reuse(&self, failure_memory: Duration) -> Option<DaemonResult<Self>> {
+        let state = self.state.borrow();
+        match &state.failure {
+            _ if state.alive => Some(Ok(self.clone())),
+            Some((at, failure)) if at.elapsed() < failure_memory => {
+                Some(Err(DaemonError::LspStartFailed(failure.clone())))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) async fn wait_until_initialized(&self) -> DaemonResult<()> {
         let mut state = self.state.subscribe();
-        let initialized = state.wait_for(|state| state.initialized || !state.alive).await.is_ok_and(|s| s.initialized);
-        if initialized { Ok(()) } else { Err(DaemonError::LspInitializeFailed) }
+        let state =
+            state.wait_for(|state| state.initialized || !state.alive).await.map_err(|_| DaemonError::ShuttingDown)?;
+        state.failure.as_ref().map_or(Ok(()), |(_, failure)| Err(DaemonError::LspStartFailed(failure.clone())))
     }
 
     pub(crate) async fn wait_until_ready(&self, bound: Duration) {
@@ -114,13 +114,15 @@ impl WorkspaceSession {
         let _ = self.commands.send(Command::Shutdown).await;
     }
 
-    pub(crate) fn is_alive(&self) -> bool {
-        self.state.borrow().alive
-    }
-
     pub(crate) fn kill(&self) {
-        if self.state.send_if_modified(|state| std::mem::replace(&mut state.alive, false))
-            && let Some(pid) = self.pid
+        let mut pid = None;
+        if self.state.send_if_modified(|state| {
+            if !state.initialized {
+                state.failure.get_or_insert_with(|| (Instant::now(), DaemonError::LspInitializeFailed.to_string()));
+            }
+            pid = state.pid;
+            std::mem::replace(&mut state.alive, false)
+        }) && let Some(pid) = pid
         {
             let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
         }
@@ -151,7 +153,8 @@ impl WorkspaceSession {
 
     async fn refresh_uri(&self, uri: &Uri) -> Freshness {
         let held = self.open(uri).await;
-        let freshness = match (self.mode, held.opened) {
+        let mode = self.state.borrow().diagnostics_mode;
+        let freshness = match (mode, held.opened) {
             (_, Opened::Missing) => Freshness::Unconfirmed,
             (DiagnosticsMode::Push, Opened::Synced { version_before }) => {
                 let fresh = self.diagnostics.wait_for_uri_fresh(uri, version_before, self.timeouts.diagnostics);
@@ -209,7 +212,7 @@ impl WorkspaceSession {
         let mut queue = Jobs::default();
         queue.push(Refresh::Stale(discovered));
         let mut state = self.state.subscribe();
-        while self.is_alive() {
+        while self.state.borrow().alive {
             while let Ok(job) = jobs.try_recv() {
                 queue.push(job);
             }
@@ -294,9 +297,8 @@ impl Jobs {
 }
 
 fn discover(root: &Path, server: &ServerSpec) -> Vec<Uri> {
-    WalkBuilder::new(root)
+    walk(root)
         .standard_filters(true)
-        .filter_entry(|entry| entry.depth() == 0 || !is_ignored_directory_name(entry.file_name()))
         .build()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|file_type| file_type.is_file()) && server.serves(entry.path()))

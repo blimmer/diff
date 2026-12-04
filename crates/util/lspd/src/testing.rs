@@ -4,10 +4,12 @@ use crate::client::{ClientError, LspClient};
 use crate::daemon::{DaemonError, LspDaemon, SpawnOptions};
 use crate::language_catalog::{LanguageId, ServerCommand};
 use crate::workspace_key::WorkspaceKey;
+use std::env;
 use std::fmt::Debug;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::future::Future;
 use std::iter::once;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::mpsc;
@@ -129,6 +131,12 @@ impl TestDaemonBuilder {
     }
 
     #[must_use]
+    pub fn search_path(mut self, directories: &[&Path]) -> Self {
+        self.options.search_path = env::join_paths(directories).ok();
+        self
+    }
+
+    #[must_use]
     pub fn define(mut self, name: &str, path: &Path, line: usize) -> Self {
         let command = self.options.command.as_mut().expect("call fake_server before define");
         command.args.extend(["--define".to_owned(), format!("{name}={}:{line}", path.display())]);
@@ -187,6 +195,12 @@ impl TestWorkspace {
     #[must_use]
     pub fn file(self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Self {
         self.write(path, contents);
+        self
+    }
+
+    #[must_use]
+    pub fn executable(self, path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Self {
+        fs::set_permissions(self.write(path, contents), Permissions::from_mode(0o755)).expect("failed to chmod file");
         self
     }
 

@@ -81,6 +81,8 @@ pub(crate) struct ServerSpec {
     pub(crate) installation_instructions: Option<&'static str>,
     args: &'static [&'static str],
     pub(crate) diagnostics_mode: DiagnosticsMode,
+    pub(crate) minimum_version: Option<u32>,
+    pub(crate) fallback: Option<&'static ServerSpec>,
     pub(crate) reports_server_status: bool,
     pub(crate) project: ProjectMarkers,
 }
@@ -91,8 +93,9 @@ pub(crate) struct ProjectMarkers {
     pub(crate) projects: &'static [&'static str],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DiagnosticsMode {
+    #[default]
     Push,
     Pull,
 }
@@ -145,6 +148,8 @@ const PUSH: ServerSpec = ServerSpec {
     installation_instructions: None,
     args: &[],
     diagnostics_mode: DiagnosticsMode::Push,
+    minimum_version: None,
+    fallback: None,
     reports_server_status: false,
     project: ProjectMarkers { workspace: None, projects: &[] },
 };
@@ -159,20 +164,25 @@ const RUST_ANALYZER: ServerSpec = ServerSpec {
 
 const TSC: ServerSpec = ServerSpec {
     name: "tsc",
-    display_name: "TypeScript 7 language server",
+    display_name: "TypeScript language server",
     installation_instructions: Some(
-        "It requires TypeScript 7 or newer. Install it in this workspace with \
-         `npm install --save-dev typescript@^7`, or install it globally with \
-         `npm install --global typescript@^7`, then retry.",
+        "It requires TypeScript 7 or newer, or typescript-language-server. Install TypeScript 7 in this workspace \
+         with `npm install --save-dev typescript@^7` or globally with `npm install --global typescript@^7`, \
+         or run `npm install --global typescript-language-server typescript`, then retry.",
     ),
     args: &["--lsp", "--stdio"],
     diagnostics_mode: DiagnosticsMode::Pull,
+    minimum_version: Some(7),
+    fallback: Some(&TYPESCRIPT_LANGUAGE_SERVER),
     project: ProjectMarkers {
         workspace: Some(("package.json", "\"workspaces\"")),
         projects: &["package.json", "tsconfig.json"],
     },
     ..PUSH
 };
+
+const TYPESCRIPT_LANGUAGE_SERVER: ServerSpec =
+    ServerSpec { name: "typescript-language-server", args: &["--stdio"], ..PUSH };
 
 const PYRIGHT: ServerSpec = ServerSpec {
     name: "pyright-langserver",

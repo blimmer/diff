@@ -1,6 +1,7 @@
 use crate::pending_requests::PendingRequests;
 use crate::protocol::{
-    CallError, DaemonCall, DaemonRequest, DaemonResponse, JsonFrames, LSP_CONTENT_MODIFIED, LspErrorResponse,
+    CallError, DEFAULT_REQUEST_TIMEOUT_SECS, DaemonCall, DaemonRequest, DaemonResponse, JsonFrames,
+    LSP_CONTENT_MODIFIED, LspErrorResponse, REQUEST_TIMEOUT_ENV,
 };
 use crate::workspace_key::WorkspaceKey;
 use futures::{SinkExt, StreamExt};
@@ -13,6 +14,7 @@ use lsp_types::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::env;
 use std::future::pending;
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -24,6 +26,7 @@ use tokio::net::UnixStream;
 use tokio::process::Command;
 use tokio::select;
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
 const MESSAGE_CAPACITY: usize = 64;
@@ -307,7 +310,12 @@ async fn open(workspace: &WorkspaceKey) -> ClientResult<Link> {
     let initialize =
         DaemonRequest::Initialize { root: workspace.root().to_path_buf(), server: workspace.server().name.to_owned() };
     link.writer.send(initialize).await?;
-    match link.reader.next().await.transpose()? {
+    let secs = env::var(REQUEST_TIMEOUT_ENV).ok().and_then(|secs| secs.parse().ok());
+    let secs = secs.unwrap_or(DEFAULT_REQUEST_TIMEOUT_SECS) + 10;
+    let initialized = timeout(Duration::from_secs(secs), link.reader.next()).await.map_err(|_| {
+        ClientError::InitializationFailed(format!("the daemon did not start the language server within {secs}s"))
+    })?;
+    match initialized.transpose()? {
         Some(DaemonResponse::Initialized(result)) => result.map_err(ClientError::InitializationFailed)?,
         Some(DaemonResponse::Reply { .. }) => {
             return Err(ClientError::ProtocolError("Unexpected response to Initialize".into()));

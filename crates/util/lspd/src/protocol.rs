@@ -44,6 +44,8 @@ pub(crate) struct LspErrorResponse {
 }
 
 pub(crate) const PROTOCOL_VERSION: u32 = 5;
+pub(crate) const REQUEST_TIMEOUT_ENV: &str = "CLANKERDIFF_LSPD_REQUEST_TIMEOUT";
+pub(crate) const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 120;
 pub(crate) const LSP_CONTENT_MODIFIED: i32 = -32801;
 const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
 

@@ -4,6 +4,9 @@ use crate::common::{
 };
 use clankerdiff_lspd::LanguageId;
 use clankerdiff_lspd::testing::TestDaemonBuilder;
+use std::os::unix::fs::symlink;
+use std::time::Duration;
+use tokio::time::timeout;
 
 #[tokio::test]
 async fn diagnostics_are_pulled_and_cancelled_pulls_are_retried() -> TestResult {
@@ -81,6 +84,30 @@ async fn changes_inside_ignored_directories_are_never_pulled() -> TestResult {
     .await?;
     let pulled: Vec<_> = refreshed.iter().map(|params| params.uri.as_str()).collect();
     assert!(pulled.iter().all(|uri| !uri.contains("node_modules")), "{pulled:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_directories_are_watched_without_walking_symlink_cycles() -> TestResult {
+    let (project, layers) = (dependent_files(), 24);
+    for layer in 0..=layers {
+        project.write(format!("store/{layer}/index.ts"), "export const ok = 1;\n");
+        for link in ["a", "b"] {
+            symlink(format!("../{}", (layer + 1) % (layers + 1)), project.path(format!("store/{layer}/{link}")))?;
+        }
+    }
+
+    let serving = async {
+        let (_daemon, client) = serve(pull_diagnostics(&project)).await?;
+        assert_eq!(workspace_error_count(&client.get_diagnostics(None).await?), 0);
+        let created = file_uri(&project.write("src/feature/nested/c.ts", "export const error = 1;\n"));
+        wait_for_workspace_diagnostics(&client, |diagnostics| {
+            diagnostics.iter().any(|params| params.uri == created && !params.diagnostics.is_empty())
+        })
+        .await
+    };
+
+    timeout(Duration::from_secs(20), serving).await??;
     Ok(())
 }
 

@@ -1,20 +1,25 @@
 use crate::uri::path_to_uri;
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use ignore::WalkBuilder;
 use lsp_types::{FileChangeType, FileEvent, FileSystemWatcher, GlobPattern, Uri, WatchKind};
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::{CreateKind, ModifyKind};
+use notify::{Event, EventKind, PathOp, RecommendedWatcher, Watcher};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
+use std::fs;
 use std::future::pending;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
+use std::sync::mpsc::channel;
+use std::thread;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{Sleep, sleep};
 
 const DEBOUNCE: Duration = Duration::from_millis(200);
+const CLOSED_POLL: Duration = Duration::from_secs(1);
 
 pub(crate) struct WatchedFiles {
-    _watcher: Option<RecommendedWatcher>,
     root: PathBuf,
     pub(crate) events: mpsc::UnboundedReceiver<Event>,
     pub(crate) debounce: Option<Pin<Box<Sleep>>>,
@@ -34,18 +39,9 @@ pub(crate) struct WatchBatch {
 impl WatchedFiles {
     pub(crate) fn new(root: &Path) -> Self {
         let (tx, events) = mpsc::unbounded_channel();
-        let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
-            if let Ok(event) = event
-                && !event.kind.is_access()
-            {
-                let _ = tx.send(event);
-            }
-        })
-        .and_then(|mut watcher| watcher.watch(root, RecursiveMode::Recursive).map(|()| watcher))
-        .inspect_err(|err| tracing::error!("Failed to start file watcher: {err}"))
-        .ok();
+        let watched = root.to_path_buf();
+        thread::spawn(move || watch(&watched, &tx).inspect_err(|err| tracing::error!("File watcher failed: {err}")));
         Self {
-            _watcher: watcher,
             root: root.to_path_buf(),
             events,
             debounce: None,
@@ -133,6 +129,48 @@ impl WatchedFiles {
             GlobSet::empty()
         });
         self.patterns = patterns;
+    }
+}
+
+pub(crate) fn walk(root: &Path) -> WalkBuilder {
+    let mut walk = WalkBuilder::new(root);
+    walk.standard_filters(false)
+        .filter_entry(|entry| entry.depth() == 0 || !is_ignored_directory_name(entry.file_name()));
+    walk
+}
+
+fn watch(root: &Path, events: &mpsc::UnboundedSender<Event>) -> notify::Result<()> {
+    let (tx, received) = channel();
+    let mut watcher = notify::recommended_watcher(tx)?;
+    watch_tree(&mut watcher, root);
+    while !events.is_closed() {
+        let Ok(Ok(event)) = received.recv_timeout(CLOSED_POLL) else { continue };
+        let created = event.paths.iter().filter(|path| {
+            matches!(event.kind, EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_)))
+                && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+                && path.file_name().is_none_or(|name| !is_ignored_directory_name(name))
+        });
+        for directory in created.cloned().collect::<Vec<_>>() {
+            watch_tree(&mut watcher, &directory);
+            for entry in walk(&directory).build().filter_map(Result::ok).skip(1) {
+                let _ = events.send(Event::new(EventKind::Create(CreateKind::Any)).add_path(entry.into_path()));
+            }
+        }
+        let _ = events.send(event);
+    }
+    Ok(())
+}
+
+fn watch_tree(watcher: &mut RecommendedWatcher, root: &Path) {
+    let directories =
+        walk(root).build().filter_map(Result::ok).filter(|entry| entry.file_type().is_some_and(|kind| kind.is_dir()));
+    let mut operations: Vec<_> = directories.map(|entry| PathOp::watch_non_recursive(entry.into_path())).collect();
+    while let Err(err) = watcher.update_paths(operations) {
+        tracing::debug!("Failed to watch {:?}: {}", err.origin, err.source);
+        operations = err.remaining;
+        if err.origin.is_none() {
+            break;
+        }
     }
 }
 
